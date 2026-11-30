@@ -1,4 +1,4 @@
-/* Roche 自然主动 v1.6.0
+/* Roche 自然主动 v1.6.1
  * Enhance browser Director DMs and group activity. Adaptive DM mode invokes the native generator;
  * planning and message generation share one request, without a separate planning call.
  * An opt-in Roche Cloudflare Worker applies the same pacing to continuous hosting.
@@ -6,7 +6,7 @@
 (() => {
  'use strict';
  window.RocheNaturalInitiative?.destroy?.();
- const KEY='roche.naturalInitiative.v1', CONTACT_KEY=KEY+'.contacts', GROUP_KEY=KEY+'.groups', GROUP_CHECK_KEY=KEY+'.groupChecks', CLOUD_KEY=KEY+'.cloud', VERSION='1.6.0', original=window.fetch;
+ const KEY='roche.naturalInitiative.v1', CONTACT_KEY=KEY+'.contacts', GROUP_KEY=KEY+'.groups', GROUP_CHECK_KEY=KEY+'.groupChecks', CLOUD_KEY=KEY+'.cloud', VERSION='1.6.1', original=window.fetch;
  if(typeof original!=='function'||!window.RochePlugin?.register)return;
  const defaults={enabled:true,min:25,max:110,unanswered:2,quiet:false,periods:[{start:'01:00',end:'07:00'}],realistic:false,sharing:true,cloud:false};
  let saved;try{saved=JSON.parse(localStorage.getItem(KEY)||'{}');}catch{saved={};}
@@ -82,6 +82,20 @@
  const norm=s=>String(s).replace(/『翻译：[\s\S]*?』/g,'').replace(/[\s\p{P}\p{S}]/gu,'').toLowerCase();
  function textOf(v){if(typeof v==='string')return v;if(Array.isArray(v))return v.map(x=>x?.text||'').join('\n');return v?.parts?textOf(v.parts):'';}
  function systemText(p){return [textOf(p.system),textOf(p.systemInstruction),textOf(p.system_instruction),textOf(p.instructions),...(p.messages||[]).filter(m=>m.role==='system'||m.role==='developer').map(m=>textOf(m.content))].join('\n');}
+ function latestHumanReply(messages){
+  if(!Array.isArray(messages))return null;
+  return messages.reduce((latest,message)=>message?.isMe&&message.id&&!message.isSystem&&!message.isHidden&&message.type!=='system_notice'&&
+   (!latest||Number(message.timestamp||0)>=Number(latest.timestamp||0))?message:latest,null);
+ }
+ function resetForHumanReply(record,reply){
+  if(!reply||record.observedUserId===reply.id)return false;
+  const timestamp=Number(reply.timestamp)||0;
+  if(record.observedUserId&&timestamp<Number(record.observedUserAt||0))return false;
+  const migrating=Boolean(!record.observedUserId&&record.rounds>0&&timestamp>0&&timestamp<=Number(record.seen||0));
+  record.observedUserId=reply.id;
+  record.observedUserAt=timestamp;
+  return !migrating;
+ }
  function identifyGroup(p,requestedId){
   const system=systemText(p);
   if(!system.includes('【沉浸式虚拟群聊的导演/上帝视角】')||!system.includes('【可用指令与格式 - 严格遵守】')||!bridge)return null;
@@ -116,8 +130,8 @@
   if(!speakers.length)return null;
   const lines=memory.split('\n').map(line=>line.trim()),userLines=lines.filter(line=>line.startsWith(persona.name+':'));
   const key=groupRecordKey(String(conv.id),String(persona.id));
-  const latestUser=(bridge.state.messages?.[conv.id]||[]).filter(message=>message.isMe).sort((a,b)=>b.timestamp-a.timestamp)[0];
-  return {kind:'group',key,legacyKey:key,groupId:String(conv.id),char:conv.name||'群聊',me:persona.name,text,memory,user:hash((userLines.at(-1)||'')+'\n'+(latestUser?.id||'')),unanswered:0,speakers:speakers.map(actor=>actor.name),recent:lines.filter(line=>speakers.some(actor=>line.startsWith(actor.name+':'))).map(norm)};
+  const latestUser=latestHumanReply(bridge.state.messages?.[conv.id]);
+  return {kind:'group',key,legacyKey:key,groupId:String(conv.id),char:conv.name||'群聊',me:persona.name,text,memory,user:hash(userLines.at(-1)||''),latestUser,unanswered:0,speakers:speakers.map(actor=>actor.name),recent:lines.filter(line=>speakers.some(actor=>line.startsWith(actor.name+':'))).map(norm)};
  }
  function identify(p){
   const text=systemText(p);
@@ -131,7 +145,7 @@
   const lines=memory.split('\n').map(s=>s.trim()).filter(s=>s.startsWith(char+':')||s.startsWith(me+':'));
   let unanswered=0;for(let i=lines.length-1;i>=0;i--){if(lines[i].startsWith(me+':'))break;if(lines[i].startsWith(char+':'))unanswered++;}
   let userIndex=-1;lines.forEach((s,i)=>{if(s.startsWith(me+':'))userIndex=i;});
-  const lastUser=userIndex<0?'':lines.slice(Math.max(0,userIndex-3),userIndex+1).join('\n');
+  const lastUser=userIndex<0?'':lines[userIndex];
   return {key:hash(char+'\n'+handle+'\n'+me),char,handle,me,text,memory,unanswered,user:hash(lastUser),recent:lines.filter(s=>s.startsWith(char+':')).slice(-12).map(s=>norm(s.slice(char.length+1)))};
  }
  function resolveContact(meta,requestedId){
@@ -193,14 +207,18 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
    const r=prepare(b,depth+1,contactId,groupId);if(r)return {...r,body:{...p,body:typeof p.body==='string'?JSON.stringify(r.body):r.body}};
   }
   const groupMeta=identifyGroup(p,groupId);
-  if(groupMeta){const rec=records[groupMeta.key]||{rounds:0,next:0,seen:Date.now(),user:groupMeta.user};if(rec.user!==groupMeta.user){rec.user=groupMeta.user;rec.rounds=0;rec.next=0;}records[groupMeta.key]=rec;return {body:inject(p,rules(groupMeta,rec)),meta:groupMeta,rec,cloud:false};}
+  if(groupMeta){const rec=records[groupMeta.key]||{rounds:0,next:0,seen:Date.now(),user:groupMeta.user};if(resetForHumanReply(rec,groupMeta.latestUser)){rec.rounds=0;rec.next=0;}rec.user=groupMeta.user;records[groupMeta.key]=rec;return {body:inject(p,rules(groupMeta,rec)),meta:groupMeta,rec,cloud:false};}
   const meta=identify(p);if(!meta)return null;
   meta.contactId=resolveContact(meta,contactId);meta.legacyKey=meta.key;
   if(!contactEnabled(meta.contactId))return null;
   if(meta.contactId!==null)meta.key=contactRecordKey(meta.contactId,meta.me);
+  const matching=bridge?.state.conversations.filter(conv=>!isGroup(conv)&&conversationInfo(bridge,conv)?.key===meta.key)||[];
+  const conversation=matching.length===1?matching[0]:null;
+  const reply=conversation&&latestHumanReply(bridge.state.messages?.[conversation.id]);
   if(!records[meta.key]&&records[meta.legacyKey])records[meta.key]={...records[meta.legacyKey]};
   const rec=records[meta.key]||{rounds:0,next:0,seen:Date.now(),user:meta.user};
-  if(rec.user!==meta.user){const first=!rec.user;rec.user=meta.user;rec.rounds=0;if(!first)rec.next=cfg.realistic?Date.now()+60000*(15+Math.random()*30):0;}
+  if(resetForHumanReply(rec,reply)||(!conversation&&meta.user&&rec.user!==meta.user&&!rec.observedUserId)){const first=!rec.user;rec.rounds=0;if(!first)rec.next=cfg.realistic?Date.now()+60000*(15+Math.random()*30):0;}
+  if(meta.user)rec.user=meta.user;
   records[meta.key]=rec;
   return {body:inject(p,rules(meta,rec)),meta,rec,cloud:false};
  }
@@ -260,7 +278,8 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
    const health = await original.call(window, backend + '/health', {
     cache: 'no-store', redirect: 'error', signal: globalThis.AbortSignal?.timeout?.(8000)
    });
-   if (!health.ok || (await health.json()).naturalInitiativeVersion !== 1) {
+   const capabilities=health.ok?await health.json():null;
+   if(capabilities?.naturalInitiativeVersion!==1) {
     showCloudStatus('当前后端还没有部署自然主动适配版。');
     return;
    }
@@ -276,7 +295,9 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
    cloudSynced = signature;
    if (!enabled) localStorage.removeItem(CLOUD_KEY);
    showCloudStatus(enabled
-    ? '云端规则已同步。开启漫谈的会话由后端到点检查。'
+    ? capabilities.naturalInitiativeRoundLimitVersion===2
+      ? '云端规则已同步。未回复时最多主动 '+cfg.unanswered+' 轮。'
+      : '云端规则已同步。Worker 仍是旧版，换设备后可能重置主动轮数。'
     : '云端规则已关闭。');
   } catch {
    showCloudStatus('云端规则还未同步成功，Roche 保持打开时会重试。');
@@ -330,15 +351,24 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
   if(raw===undefined&&request){if(!/json/i.test(request.headers.get('content-type')||''))return original.call(this,input,init);try{raw=await request.clone().text();}catch{return original.call(this,input,init);}}
   const url=String(request?.url||input);
   if(typeof raw==='string'&&raw.includes('"group_activity"')&&/\/api\/continuous-hosting\/upsert(?:\?|$)/.test(url)){
-   try{
-    const task=JSON.parse(raw),groupId=task.descriptor?.groupId;
-    if(task.type==='group_activity'&&groupId&&groupEnabled(groupId))recordGroupCheck(groupId, cfg.cloud
-      ? '发现群聊持续托管任务。请查看「云端自然主动」是否已同步。'
-      : '发现群聊持续托管请求。后端自行生成消息，这次网页未加规则。');
-   }catch{}
+   let task;
+   try{task=JSON.parse(raw);}catch{}
+   const groupId=task?.type==='group_activity'&&task.descriptor?.groupId;
+   if(groupId&&groupEnabled(groupId)){
+    try{
+     const response=await original.call(this,input,init);
+     recordGroupCheck(groupId,response.ok
+      ? cfg.cloud?'后端已接受托管请求，可点「检查群聊接入」查看运行结果。':'后端已接受托管请求，按 Roche 群漫谈规则运行。'
+      : '后端未接受群漫谈托管请求 (HTTP '+response.status+')。');
+     return response;
+    }catch(error){recordGroupCheck(groupId,'群漫谈托管请求连接失败。');throw error;}
+   }
    return original.call(this,input,init);
   }
-  if(typeof raw!=='string'||raw.length>2000000||!(raw.includes('Short Term Memory')&&raw.includes('本轮模式')||raw.includes('沉浸式虚拟群聊的导演/上帝视角')&&raw.includes('近期聊天记录')))return original.call(this,input,init);
+  if(typeof raw!=='string'||raw.length>2000000)return original.call(this,input,init);
+  const nativeGroup=raw.includes('沉浸式虚拟群聊的导演/上帝视角')&&
+   (raw.includes('近期聊天记录')||raw.includes('"group_activity"')&&/\/api\/schedule(?:\?|$)/.test(url));
+  if(!nativeGroup&&!(raw.includes('Short Term Memory')&&raw.includes('本轮模式')))return original.call(this,input,init);
   await loadBridge();
   let job;try{job=prepare(JSON.parse(raw));}catch{return original.call(this,input,init);}
   if(!job)return original.call(this,input,init);
@@ -354,7 +384,7 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
   // Server-side scheduled delivery is not under this page's control: enhance new job prompts only.
   const scheduled=job.cloud&&/\/api\/schedule(?:\?|$)/.test(url);
   const permit=automatic.get(meta.key),ownCheck=!!permit&&!permit.used&&cfg.realistic;
-  const managed=meta.kind!=='group'&&cfg.realistic&&!!bridge&&!!navigator.locks?.request&&!continuousHosting()&&localStorage.getItem('noir_webpush_char_activity_enabled')!=='true';
+  const managed=meta.kind!=='group'&&cfg.realistic&&!!bridge?.run&&!!navigator.locks?.request&&!continuousHosting()&&localStorage.getItem('noir_webpush_char_activity_enabled')!=='true';
   if(!scheduled&&!testing&&managed&&!ownCheck){note(meta.char+'：真人模式由本页安排时机，本次原定时未调用模型。');return emptyResponse();}
   if(!scheduled&&(pending.has(meta.key)||quietNow()||testing&&trial.requests>0||!testing&&((!ownCheck&&Date.now()<rec.next)||rec.rounds>=cfg.unanswered))){
    if(meta.kind==='group')recordGroupCheck(meta.groupId,'已识别群漫谈。当前在冷却、勿扰或连续主动限制内，这次未调用模型。');
@@ -445,13 +475,15 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
     if(!module){bridgeDetail='读取聊天模块超时，请稍后重试。';continue;}
     const adapter=verifiedBuilds[name];
     let state,run;
-    if(adapter&&isNativeState(module[adapter[0]])&&typeof module[adapter[1]]==='function'){
-     [state,run]=adapter.map(key=>module[key]);
+    if(adapter&&isNativeState(module[adapter[0]])){
+     state=module[adapter[0]];
+     if(typeof module[adapter[1]]==='function')run=module[adapter[1]];
     }else{
      const values=Object.values(module),states=[...new Set(values.filter(isNativeState))],runners=[...new Set(values.filter(isNativeRunner))];
-     if(states.length===1&&runners.length===1){[state]=states;[run]=runners;}
+     if(states.length===1)[state]=states;
+     if(runners.length===1)[run]=runners;
     }
-    if(state&&active){bridge={state,run,build:name};bridgeDetail='已识别原生私聊接口 · '+name;return bridge;}
+    if(state&&active){bridge={state,run,build:name};bridgeDetail=(run?'已识别原生私聊接口 · ':'已读取聊天数据 · ')+name;return bridge;}
    }catch{}
    return null;
   })();
@@ -461,7 +493,7 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
   if (continuousHosting()) return;
   if(!active||!cfg.enabled||!cfg.realistic||ticking||trial?.busy||quietNow())return;
   if(localStorage.getItem('noir_webpush_char_activity_enabled')==='true'){note('真人模式暂未接管：请先关闭系统后台动态的云端定时，本页不能控制服务器已排队任务。');return;}
-  const core=await loadBridge();if(!core){note('当前 Roche 版本暂未识别真人调度接口；自然主动规则仍可工作，请勿依赖真人模式的时机安排。');return;}
+  const core=await loadBridge();if(!core?.run){note('当前 Roche 版本暂未识别真人调度接口；自然主动规则仍可工作，请勿依赖真人模式的时机安排。');return;}
   const perform=async()=>{
    if(ticking||!active||!cfg.enabled||!cfg.realistic)return;ticking=true;
    try{
@@ -473,11 +505,11 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
      const {char,key}=info;
      if(!contactEnabled(String(char.id)))continue;
      const messages=(state.messages?.[conv.id]||[]).filter(m=>!m.isSystem&&m.type!=='system_notice').sort((a,b)=>a.timestamp-b.timestamp);
-     const lastUser=[...messages].reverse().find(m=>m.isMe);
+     const lastUser=latestHumanReply(messages);
      let rec=records[key];
      if(!rec&&records[info.legacyKey])rec=records[key]={...records[info.legacyKey]};
      if(!rec){rec=records[key]={seen:Date.now(),rounds:0,next:Date.now()+60000*(15+Math.random()*30),user:'',observedUserId:lastUser?.id||''};save();continue;}
-     if(lastUser&&rec.observedUserId!==lastUser.id){rec.observedUserId=lastUser.id;rec.rounds=0;rec.next=Date.now()+60000*(15+Math.random()*30);save();continue;}
+     if(resetForHumanReply(rec,lastUser)){rec.rounds=0;rec.next=Date.now()+60000*(15+Math.random()*30);save();continue;}
      if(Date.now()<rec.next||rec.rounds>=cfg.unanswered||pending.has(key))continue;
      // Native invocation preserves its focus, active-chat, blocked-contact and trajectory guards.
      // Do not change the user's original interval or turn on any conversation's activity switch.
@@ -642,33 +674,78 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
   if([...select.options].some(o=>o.value===previous))select.value=previous;
   select.hidden=conversations.length<=1;return conversationInfo(core,core.state.conversations.find(c=>String(c.id)===select.value));
  }
- async function inspect(root){
-  const button=root.querySelector('[data-inspect]'),groupButton=root.querySelector('[data-group-refresh]');
-  if(button.disabled)return {};
-  const checkLabel=button.textContent,groupLabel=groupButton.textContent;
+ const inspections=new WeakMap();
+ function inspect(root, show=false){
+  const report=root.querySelector('[data-report]');
+  if(show){report.hidden=false;report.textContent='正在读取联系人和群聊…';}
+  const existing=inspections.get(root);
+  if(existing)return existing;
+  const operation=readInspection(root).finally(()=>inspections.delete(root));
+  inspections.set(root,operation);
+  return operation;
+ }
+ async function readInspection(root){
   const box=root.querySelector('[data-report]'),groupNote=root.querySelector('[data-group-note]');
-  button.disabled=groupButton.disabled=true;
-  button.textContent=groupButton.textContent='正在检查…';
-  box.hidden=false;box.textContent='正在读取联系人和群聊…';
   try{
    const core=await loadBridge(true);if(core)fillContacts(root,core);else paintContact(root);paintGroups(root,core);
    if(!core)groupNote.textContent=bridgeDetail||'暂时无法读取群聊，请重试。';
    const info=core?fillTargets(root,core):null;
    const autonomous=info?.conv.localSettings?.autonomousStrategy?.enabled===true;
    const cloud=continuousHosting()||localStorage.getItem('noir_webpush_char_activity_enabled')==='true';
-   const rows=[['自然主动',cfg.enabled?'已开启':'请先打开上方总开关',cfg.enabled],['网页接入',core?'已适配，可试运行':bridgeDetail||'未适配此版本，暂不能手动试运行',!!core],['原会话漫谈',info?(info.conv.localSettings?.directMessageActivity?.enabled?'已开启 · '+info.char.name:'请先开启此角色的“启用漫谈”'):core?'暂无可用私聊，请先打开一次角色聊天':'待网页接入后读取',!!info?.conv.localSettings?.directMessageActivity?.enabled],['勿扰时段',quietNow()?'当前勿扰，不会试运行':'当前可检查',!quietNow()],['云端定时',cloud?'已开启，任务由后端安排':'未开启',cloud]];
+   const rows=[['自然主动',cfg.enabled?'已开启':'请先打开上方总开关',cfg.enabled],['网页接入',core?(core.run?'已适配，可试运行':'已读取会话，私聊试运行暂未适配'):bridgeDetail||'未适配此版本，暂不能手动试运行',!!core],['原会话漫谈',info?(info.conv.localSettings?.directMessageActivity?.enabled?'已开启 · '+info.char.name:'请先开启此角色的“启用漫谈”'):core?'暂无可用私聊，请先打开一次角色聊天':'待网页接入后读取',!!info?.conv.localSettings?.directMessageActivity?.enabled],['勿扰时段',quietNow()?'当前勿扰，不会试运行':'当前可检查',!quietNow()],['云端定时',cloud?'已开启，任务由后端安排':'未开启',cloud]];
    rows.splice(1,0,['所选联系人',info?(contactEnabled(String(info.char.id))?'已开启 · '+info.char.name:'已关闭 · '+info.char.name):'请先选择有私聊记录的联系人',!!info&&contactEnabled(String(info.char.id))]);
    if(autonomous)rows.splice(3,1,['系统自主策略','已开启。使用插件前，请关闭它，再开启原漫谈。',false]);
    if(cfg.realistic)rows.push(['多窗口协调',navigator.locks?.request?'支持':'此浏览器暂不支持',!!navigator.locks?.request]);
    box.replaceChildren();
    for(const [label,value,ok] of rows){const row=document.createElement('div');row.className='ni-report-row';row.dataset.ok=ok;const a=document.createElement('span'),b=document.createElement('span');a.textContent=label;b.textContent=value;row.append(a,b);box.append(row);}
-   for(const button of root.querySelectorAll('[data-test],[data-decision]'))button.disabled=!!trial?.busy||!active||!cfg.enabled||!core||!info||autonomous||!contactEnabled(String(info.char.id))||!info.conv.localSettings?.directMessageActivity?.enabled||quietNow();
+   for(const button of root.querySelectorAll('[data-test],[data-decision]'))button.disabled=!!trial?.busy||!active||!cfg.enabled||!core?.run||!info||autonomous||!contactEnabled(String(info.char.id))||!info.conv.localSettings?.directMessageActivity?.enabled||quietNow();
    return {core,info,cloud};
   }catch{box.textContent=groupNote.textContent='检查未完成，请重试。';for(const button of root.querySelectorAll('[data-test],[data-decision]'))button.disabled=true;return {};}
-  finally{
-   button.disabled=groupButton.disabled=false;
-   button.textContent=checkLabel;groupButton.textContent=groupLabel;
-  }
+ }
+ const groupInspections=new WeakMap();
+ async function inspectGroup(root){
+  if(groupInspections.has(root))return;
+  const check=Symbol();
+  groupInspections.set(root,check);
+  const select=root.querySelector('[data-group-target]');
+  const report=root.querySelector('[data-group-cloud-report]');
+  report.hidden=false;
+  report.textContent='正在读取群聊设置…';
+  let groupId='';
+  try{
+   const {core}=await inspect(root);
+   groupId=select.value;
+   const group=core?.state.conversations.find(value=>isGroup(value)&&String(value.id)===groupId);
+   if(!group){report.textContent=bridgeDetail||'Roche 暂未提供可检查的群聊。';return;}
+   if(group.localSettings?.autonomousStrategy?.enabled){report.textContent='此群使用 Roche 自主策略，请在群设置查看它的计划。';return;}
+   if(!group.localSettings?.groupActivity?.enabled){report.textContent='此群的「启用群漫谈」已关闭。';return;}
+   if(!continuousHosting()){report.textContent='此群已启用群漫谈。持续后台托管当前关闭。';return;}
+   const clientId=localStorage.getItem('noir_continuous_backend_hosting_client_id')?.trim();
+   if(!clientId){report.textContent='此设备尚无持续托管任务编号。';return;}
+   const backend=new URL(localStorage.getItem('noir_webpush_backend_url'));
+   if(backend.protocol!=='https:')throw new Error('invalid backend');
+   report.textContent='正在查询此群的云端任务…';
+   const status=await beforeTimeout((async()=>{
+    const response=await original.call(window,backend.origin+'/api/continuous-hosting/status',{
+     method:'POST',headers:{'Content-Type':'application/json'},redirect:'error',
+     body:JSON.stringify({clientId,taskId:'group:'+groupId}),signal:globalThis.AbortSignal?.timeout?.(8000)
+    });
+    if(!response.ok)return {error:'HTTP '+response.status};
+    return response.json();
+   })(),8500);
+   if(groupInspections.get(root)!==check||select.value!==groupId)return;
+   if(!status?.success){report.textContent='云端任务状态读取失败'+(status?.error?' · '+status.error:'')+'。';return;}
+   const task=status.task;
+   if(!task){report.textContent='此设备的这个群暂无云端任务。';return;}
+   const time=value=>new Date(value).toLocaleString();
+   const last=task.lastRunAt?'上次检查 '+time(task.lastRunAt):'还没到首次检查';
+   const httpError=String(task.lastError||'').match(/\b(?:401|403|429|456|5\d\d)\b/)?.[0];
+   const result=task.lastError==='natural-initiative-awaiting-reply'?' · 已达主动轮数，等待你的回复。':
+    task.lastError==='natural-initiative-deferred'?' · 本轮按设置跳过。':
+    task.lastError?(httpError?' · 上次调用失败 (HTTP '+httpError+')':' · 上次任务失败，可在 Worker 日志查看原因。'):'';
+   report.textContent=last+result+(task.nextRunAt?' · 下次检查 '+time(task.nextRunAt):'');
+  }catch{if(groupInspections.get(root)===check&&(!groupId||select.value===groupId))report.textContent='云端任务状态读取失败。';}
+  finally{if(groupInspections.get(root)===check)groupInspections.delete(root);}
  }
  async function initializeLists(root){
   await inspect(root);
@@ -676,7 +753,7 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
    if(root.querySelector('[data-contact-target]').value&&root.querySelector('[data-group-target]').value)return;
    await new Promise(resolve=>setTimeout(resolve,delay));
    if(!active||!root.isConnected||!panels.has(root))return;
-   if(!root.querySelector('[data-inspect]').disabled)await inspect(root);
+   await inspect(root);
   }
  }
  function paintTrial(){
@@ -685,7 +762,7 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
  async function testOnce(root,mode='send'){
   if(trial?.busy||ticking){note('已有一次检查正在处理，请等它结束后再试。');return;}
   const {core,info}=await inspect(root);
-  if(!active||!core||!info||!cfg.enabled||info.conv.localSettings?.autonomousStrategy?.enabled||!contactEnabled(String(info.char.id))||quietNow()||!info.conv.localSettings?.directMessageActivity?.enabled)return;
+  if(trial?.busy||!active||!core?.run||!info||!cfg.enabled||info.conv.localSettings?.autonomousStrategy?.enabled||!contactEnabled(String(info.char.id))||quietNow()||!info.conv.localSettings?.directMessageActivity?.enabled)return;
   if(pending.has(info.key)||core.state.aiRequestState?.typingStatus?.[info.conv.id]){note('这个角色还有请求未结束，请稍后再试。');return;}
   trial={key:info.key,legacyKey:info.legacyKey,contactId:String(info.char.id),mode,busy:true,requests:0,phase:'starting',preview:'',message:'正在读取 '+info.char.name+' 的上下文…'};paintTrial();
   const before=new Set((core.state.messages?.[info.conv.id]||[]).map(m=>m.id));
@@ -711,7 +788,7 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
   root.innerHTML='<style>'+css+'</style><header class="ni-top"><div class="ni-icon">'+icon('sun')+'</div><div><h3>自然主动</h3><p class="ni-sub">有话再说，没话就安静</p></div><span class="ni-version">v'+VERSION+'</span></header>'+
   '<div class="ni-card ni-row"><div><h4>自然主动总开关</h4><p class="ni-hint">统一控制插件是否运行</p></div>'+toggle('enabled','启用自然主动')+'</div>'+
   '<div class="ni-card"><h4>联系人独立开关</h4><select data-contact-target aria-label="选择自然主动联系人" disabled></select><div class="ni-row ni-divider"><p class="ni-label">对这个 char 启用</p><label class="ni-switch"><input type="checkbox" role="switch" data-contact-enabled aria-label="对所选联系人启用自然主动" disabled><span></span></label></div><p class="ni-hint" data-contact-note></p><p class="ni-hint">每位联系人单独保存。普通模式、真人模式和测试都按这个开关生效。关闭后沿用该联系人的系统漫谈设置。</p></div>'+
-  '<div class="ni-card"><h4>群聊独立开关</h4><select data-group-target aria-label="选择自然主动群聊" disabled></select><div class="ni-row ni-divider"><p class="ni-label">对这个群启用</p><label class="ni-switch"><input type="checkbox" role="switch" data-group-enabled aria-label="对所选群聊启用自然主动" disabled><span></span></label></div><p class="ni-hint" data-group-note></p><button type="button" class="ni-btn" data-group-refresh>检查群聊接入 · 免费</button><p class="ni-hint" data-group-receipt role="status" hidden></p><p class="ni-hint">网页上的群漫谈沿用 Roche 的检查时机。后端自行生成的持续托管任务由后端控制。</p></div>'+
+  '<div class="ni-card"><h4>群聊独立开关</h4><select data-group-target aria-label="选择自然主动群聊" disabled></select><div class="ni-row ni-divider"><p class="ni-label">对这个群启用</p><label class="ni-switch"><input type="checkbox" role="switch" data-group-enabled aria-label="对所选群聊启用自然主动" disabled><span></span></label></div><p class="ni-hint" data-group-note></p><button type="button" class="ni-btn" data-group-refresh>检查群聊接入 · 免费</button><p class="ni-hint" data-group-receipt role="status" hidden></p><p class="ni-hint" data-group-cloud-report role="status" hidden></p><p class="ni-hint">网页上的群漫谈沿用 Roche 的检查时机。后端自行生成的持续托管任务由后端控制。</p></div>'+
   '<div class="ni-card"><h4>相处节奏</h4><div class="ni-segment" role="group" aria-label="主动模式"><button type="button" data-mode="normal">普通模式</button><button type="button" data-mode="realistic">真人模式</button></div><p class="ni-mode-note" data-mode-note></p><div data-normal><div class="ni-timing"><label class="ni-num"><input type="number" data-key="min" min="5" max="720" aria-label="最短冷却分钟"><span>分钟</span></label><span class="ni-dash">至</span><label class="ni-num"><input type="number" data-key="max" min="5" max="1440" aria-label="最长冷却分钟"><span>分钟</span></label></div><p class="ni-hint">一次主动后，随机安静这么久</p></div><div class="ni-row ni-divider"><div><p class="ni-label">留一点空间</p><p class="ni-hint">你没回复时，最多主动几轮</p></div><label class="ni-num ni-limit"><input type="number" data-key="unanswered" min="1" max="5" aria-label="未回复最多主动轮数"><span>轮</span></label></div><div class="ni-row ni-divider"><div><p class="ni-label">日常小分享</p><p class="ni-hint">依据人设与场景，延伸生活小事</p></div>'+toggle('sharing','允许日常小分享')+'</div></div>'+
   '<div class="ni-card"><div class="ni-row"><div><h4 class="ni-quiet-title">'+icon('moon')+' 勿扰时间</h4><p class="ni-hint">按这台设备的时间，留一段安静</p></div>'+toggle('quiet','启用勿扰时间')+'</div><div data-quiet-body><div data-periods></div><button type="button" class="ni-add" data-add>＋ 新增时段</button><p class="ni-hint">支持跨午夜；起止相同表示全天勿扰</p></div></div>'+
   '<div class="ni-card" data-enabled="true"><div class="ni-row"><h4>检查与测试</h4><span class="ni-meta" data-count>已识别 '+matched+' 次检查</span></div><div class="ni-status"><i class="ni-dot"></i><p data-state aria-live="polite"></p></div><select data-target aria-label="选择试运行角色" hidden></select><div class="ni-report" data-report hidden></div><div class="ni-actions"><button type="button" class="ni-btn" data-inspect>检查接入 · 免费</button><button type="button" class="ni-btn ni-primary" data-test disabled>测试发一条</button></div><p class="ni-hint">明确要求模型生成一条文字，直接发到所选角色聊天。<br>会调用你的聊天模型，可能计费；不自动重试。</p><button type="button" class="ni-decision" data-decision disabled>模拟自然判断 · 可能保持安静</button><div class="ni-trial" data-trial role="status" hidden></div><details class="ni-help ni-response" data-response hidden><summary>本次模型返回 · 最多600字</summary><pre data-response-text></pre></details></div>'+
@@ -722,13 +799,17 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
   const changed=()=>{normalize();save();syncPanels();for(const panel of panels){paintContact(panel);paintGroups(panel,bridge);}note(cfg.enabled?'设置已保存，等待下一次开口机会。':'自然主动已关闭，请打开上方总开关。');requestCloudSync();};
   for(const el of root.querySelectorAll('[data-key]'))el.addEventListener('change',()=>{const key=el.dataset.key;cfg[key]=el.type==='checkbox'?el.checked:Number(el.value);changed();});
   for(const el of root.querySelectorAll('[data-mode]'))el.onclick=()=>{cfg.realistic=el.dataset.mode==='realistic';changed();};
-  root.querySelector('[data-inspect]').onclick=()=>inspect(root);
+  root.querySelector('[data-inspect]').onclick=()=>inspect(root,true);
   root.querySelector('[data-target]').onchange=()=>inspect(root);
   root.querySelector('[data-contact-target]').onchange=()=>{paintContact(root);inspect(root);};
   root.querySelector('[data-contact-enabled]').onchange=event=>setContactEnabled(root.querySelector('[data-contact-target]').value,event.target.checked);
-  root.querySelector('[data-group-target]').onchange=()=>paintGroups(root,bridge);
+  root.querySelector('[data-group-target]').onchange=()=>{
+   groupInspections.delete(root);
+   root.querySelector('[data-group-cloud-report]').hidden=true;
+   paintGroups(root,bridge);
+  };
   root.querySelector('[data-group-enabled]').onchange=event=>setGroupEnabled(root.querySelector('[data-group-target]').value,event.target.checked);
-  root.querySelector('[data-group-refresh]').onclick=()=>inspect(root);
+  root.querySelector('[data-group-refresh]').onclick=()=>inspectGroup(root);
   root.querySelector('[data-test]').onclick=()=>testOnce(root);
   root.querySelector('[data-decision]').onclick=()=>testOnce(root,'decision');
   panels.add(root);syncPanels();paintPeriods();paintTrial();paintContact(root);paintGroups(root,bridge);root.querySelector('[data-state]').textContent=cfg.enabled?last:'自然主动已关闭，请打开上方总开关。';root.querySelector('[data-cloud-status]').textContent=cloudStatus;initializeLists(root);requestCloudSync();return root;
@@ -746,6 +827,6 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
  observer=new MutationObserver(()=>{if(queued)return;queued=true;setTimeout(()=>{queued=false;if(active)mountSettings();},200);});
  observer.observe(document.body,{childList:true,subtree:true});mountSettings();
  window.RochePlugin.register({id:'roche-natural-initiative',name:'自然主动',version:VERSION,apps:[{id:'roche-natural-initiative-settings',name:'自然主动',icon:'chat_bubble_outline',mount(container){container.replaceChildren(panel());},unmount(container){for(const p of panels)if(container.contains(p))panels.delete(p);container.replaceChildren();}}]});
-  window.RocheNaturalInitiative={getStatus:()=>({version:VERSION,enabled:cfg.enabled,contacts:{...contactSettings},groups:{...groupSettings},realistic:cfg.realistic,adaptiveSupported:!!bridge,build:bridge?.build||'',connection:bridgeDetail,matched,status:last,cloudStatus}),destroy(){active=false;clearInterval(adaptiveTimer);automatic.clear();window.removeEventListener('storage',onContactStorage);observer?.disconnect();if(window.fetch===wrapped)window.fetch=original;for(const p of panels)p.remove();panels.clear();}};
+  window.RocheNaturalInitiative={getStatus:()=>({version:VERSION,enabled:cfg.enabled,contacts:{...contactSettings},groups:{...groupSettings},realistic:cfg.realistic,adaptiveSupported:!!bridge?.run,build:bridge?.build||'',connection:bridgeDetail,matched,status:last,cloudStatus}),destroy(){active=false;clearInterval(adaptiveTimer);automatic.clear();window.removeEventListener('storage',onContactStorage);observer?.disconnect();if(window.fetch===wrapped)window.fetch=original;for(const p of panels)p.remove();panels.clear();}};
  requestCloudSync();
 })();
