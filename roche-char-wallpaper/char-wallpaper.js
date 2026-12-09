@@ -27,30 +27,59 @@
     ));
   }
 
-  function lightWallpaperPalette(wallpaperRgb, wallBrightness, darkestWall) {
-    const wallGray = encodeSrgb(wallBrightness);
-    const gray = 152 + 0.33 * (wallGray - encodeSrgb(0.70));
-    const offsets = [-3, 3, 13];
-    const rgb = wallpaperRgb.map((channel, index) =>
-      Math.round(gray + offsets[index] + 0.40 * (channel - wallGray)),
-    );
+  function accentHue(rgb) {
+    const [red, green, blue] = rgb;
+    const high = Math.max(...rgb);
+    const low = Math.min(...rgb);
+    const range = high - low;
+    if (range < 12) return 265;
+
+    let sector;
+    if (high === red) sector = (green - blue) / range;
+    else if (high === green) sector = (blue - red) / range + 2;
+    else sector = (red - green) / range + 4;
+    const hue = (sector * 60 + 360) % 360;
+
+    // Warm cream and wood tones read as peach on a bright background.
+    if (hue < 75) return 8 + hue * 0.30;
+    return hue;
+  }
+
+  function pastelRgb(hue, lightness) {
+    const saturation = 0.62;
+    const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation;
+    const offset = lightness - chroma / 2;
+    return [0, 8, 4].map(channel => {
+      const k = (channel + hue / 30) % 12;
+      const wave = Math.max(-1, Math.min(k - 3, 9 - k, 1));
+      return Math.round(255 * (offset + chroma * (1 - wave) / 2));
+    });
+  }
+
+  function lightWallpaperPalette(wallpaperRgb, wallBrightness, darkestWall, accent) {
+    const targetBrightness = 0.35 + 0.03 * (wallBrightness - 0.70) / 0.30;
+    const tint = pastelRgb(accentHue(accent), 0.69).map(linearize);
+    const scale = targetBrightness / luminance(tint);
+    const rgb = tint.map(channel => Math.round(encodeSrgb(Math.min(1, channel * scale))));
 
     // Keep near-white wallpaper legible through the glass while separating the
     // silhouette from the background and protecting black text over dark objects.
-    let opacity = 0.58;
-    for (let percent = 58; percent <= 76; percent++) {
+    let opacity = 0.56;
+    for (let percent = 56; percent <= 75; percent++) {
       opacity = percent / 100;
       const textContrast = (blendedLuminance(rgb, darkestWall, opacity) + 0.05) / 0.05;
       const bubbleContrast = (wallBrightness + 0.05) /
         (blendedLuminance(rgb, wallpaperRgb, opacity) + 0.05);
-      if (textContrast >= 4.5 && bubbleContrast >= 1.60) break;
+      if (textContrast >= 4.5 && bubbleContrast >= 1.53) break;
     }
     return { rgb, opacity, foreground: "#000" };
   }
 
   function wallpaperPalette(pixels) {
     const total = [0, 0, 0];
+    const accentTotal = [0, 0, 0];
     let weight = 0;
+    let accentWeight = 0;
     let darkestWall = [255, 255, 255];
     let darkestBrightness = 1;
     for (let index = 0; index + 3 < pixels.length; index += 4) {
@@ -64,10 +93,14 @@
         darkestBrightness = brightness;
         darkestWall = pixel;
       }
+      const chroma = Math.max(...pixel) - Math.min(...pixel);
+      const coloredWeight = alpha * Math.max(0, chroma - 12) * (0.35 + 0.65 * brightness);
       for (let channel = 0; channel < total.length; channel++) {
         total[channel] += linear[channel] * alpha;
+        accentTotal[channel] += pixel[channel] * coloredWeight;
       }
       weight += alpha;
+      accentWeight += coloredWeight;
     }
     if (weight === 0) return null;
 
@@ -76,7 +109,8 @@
     const wallBrightness = luminance(sample);
     let palette;
     if (wallBrightness >= 0.70) {
-      palette = lightWallpaperPalette(wallpaperRgb, wallBrightness, darkestWall);
+      const accent = accentWeight > 0 ? accentTotal.map(channel => channel / accentWeight) : wallpaperRgb;
+      palette = lightWallpaperPalette(wallpaperRgb, wallBrightness, darkestWall, accent);
     } else {
       const rgb = wallpaperRgb.map(channel => Math.round(6 + 0.18 * channel));
       const opacity = Math.max(0.60, Math.ceil(100 * (255 - 117) / (255 - Math.max(...rgb))) / 100);
@@ -89,7 +123,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.1.2";
+  const version = "1.1.3";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
