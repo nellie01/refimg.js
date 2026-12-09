@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.2.2";
+  const version = "1.2.3";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -255,10 +255,10 @@
       pointer-events: none;
       user-select: none;
       --roche-local-glass-rim: rgba(89, 78, 61, .30);
-      filter: drop-shadow(1px 0 0 var(--roche-local-glass-rim))
-        drop-shadow(-1px 0 0 var(--roche-local-glass-rim))
-        drop-shadow(0 1px 0 var(--roche-local-glass-rim))
-        drop-shadow(0 -1px 0 var(--roche-local-glass-rim));
+      filter: drop-shadow(.75px 0 0 var(--roche-local-glass-rim))
+        drop-shadow(-.75px 0 0 var(--roche-local-glass-rim))
+        drop-shadow(0 .75px 0 var(--roche-local-glass-rim))
+        drop-shadow(0 -.75px 0 var(--roche-local-glass-rim));
     }
     [${glassTone}="dark"] [${glassOutline}] {
       --roche-local-glass-rim: rgba(238, 247, 251, .29);
