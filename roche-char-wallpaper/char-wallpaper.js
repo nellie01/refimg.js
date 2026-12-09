@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.2.1";
+  const version = "1.2.2";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -231,7 +231,7 @@
         height: image.naturalHeight,
         sampleWidth: imageData.width,
         sampleHeight: imageData.height,
-        brightest: light ? null : brightestChannels(imageData.data),
+        opacityField: light ? null : darkOpacityField(imageData.data),
       },
     };
   }
@@ -254,14 +254,14 @@
       z-index: -1;
       pointer-events: none;
       user-select: none;
-      --roche-local-glass-rim: rgba(89, 78, 61, .20);
-      filter: drop-shadow(.7px 0 0 var(--roche-local-glass-rim))
-        drop-shadow(-.7px 0 0 var(--roche-local-glass-rim))
-        drop-shadow(0 .7px 0 var(--roche-local-glass-rim))
-        drop-shadow(0 -.7px 0 var(--roche-local-glass-rim));
+      --roche-local-glass-rim: rgba(89, 78, 61, .30);
+      filter: drop-shadow(1px 0 0 var(--roche-local-glass-rim))
+        drop-shadow(-1px 0 0 var(--roche-local-glass-rim))
+        drop-shadow(0 1px 0 var(--roche-local-glass-rim))
+        drop-shadow(0 -1px 0 var(--roche-local-glass-rim));
     }
     [${glassTone}="dark"] [${glassOutline}] {
-      --roche-local-glass-rim: rgba(238, 247, 251, .20);
+      --roche-local-glass-rim: rgba(238, 247, 251, .29);
     }
     [${glassFill}] {
       position: absolute;
@@ -312,19 +312,37 @@
     return weight ? sum / weight : 1;
   }
 
-  function brightestChannels(pixels) {
+  function darkOpacityForPixel(rgb) {
+    const peak = Math.max(...rgb);
+    const previous = peak <= 115 ? 46 : Math.max(46, Math.ceil(100 * (peak - 115) / (peak - 34)));
+    let low = Math.max(39, previous - 7);
+    let high = previous;
+    const veil = [23, 29, 34];
+    const luminanceLimit = 1.05 / 4.6 - .05;
+
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      const alpha = mid / 100;
+      const blended = rgb.map((value, i) => linearize(value * (1 - alpha) + veil[i] * alpha));
+      if (luminance(blended) <= luminanceLimit) high = mid;
+      else low = mid + 1;
+    }
+    return low;
+  }
+
+  function darkOpacityField(pixels) {
     const result = new Uint8Array(pixels.length / 4);
     for (let i = 0; i < result.length; i++) {
-      const index = i * 4;
-      result[i] = pixels[index + 3] < 254 ? 255
-        : Math.max(pixels[index], pixels[index + 1], pixels[index + 2]);
+      const offset = i * 4;
+      result[i] = pixels[offset + 3] < 254 ? 64
+        : darkOpacityForPixel([pixels[offset], pixels[offset + 1], pixels[offset + 2]]);
     }
     return result;
   }
 
   function darkGlassOpacity(texture, wall, bubble) {
-    const { sampleWidth, sampleHeight, brightest } = texture;
-    if (!brightest || bubble.left < wall.left || bubble.top < wall.top ||
+    const { sampleWidth, sampleHeight, opacityField } = texture;
+    if (!opacityField || bubble.left < wall.left || bubble.top < wall.top ||
         bubble.right > wall.left + wall.width || bubble.bottom > wall.top + wall.height) return .64;
 
     const sx = sampleWidth / wall.width;
@@ -333,15 +351,12 @@
     const y0 = Math.max(0, Math.floor((bubble.top - wall.top) * sy) - 1);
     const x1 = Math.min(sampleWidth - 1, Math.ceil((bubble.right - wall.left) * sx));
     const y1 = Math.min(sampleHeight - 1, Math.ceil((bubble.bottom - wall.top) * sy));
-    let maxChannel = 0;
+    let required = 39;
     for (let y = y0; y <= y1; y++) {
       const row = y * sampleWidth;
-      for (let x = x0; x <= x1; x++) maxChannel = Math.max(maxChannel, brightest[row + x]);
+      for (let x = x0; x <= x1; x++) required = Math.max(required, opacityField[row + x]);
     }
-
-    // Keep white type readable over bright regions in otherwise dark wallpaper.
-    if (maxChannel <= 115) return .46;
-    return Math.max(.46, Math.ceil(100 * (maxChannel - 115) / (maxChannel - 34)) / 100);
+    return required / 100;
   }
 
   function sizeLength(token, boxSize) {
