@@ -34,16 +34,24 @@
     if (weight === 0) return null;
 
     const sample = total.map(channel => channel / weight);
-    const neutral = 24 + 215 * luminance(sample) ** 0.64;
-    const rgb = sample.map(channel => Math.round(0.39 * encodeSrgb(channel) + 0.61 * neutral));
-    const brightness = luminance(rgb.map(linearize));
-    const contrastWithWhite = 1.05 / (brightness + 0.05);
-    const contrastWithBlack = (brightness + 0.05) / 0.05;
+    const wallpaperRgb = sample.map(encodeSrgb);
+    const lightWallpaper = luminance(sample) >= 0.70;
+    const shade = lightWallpaper ? 211 : 6;
+    const strength = lightWallpaper ? 0.16 : 0.18;
+    const rgb = wallpaperRgb.map(channel => Math.round(shade + strength * channel));
+
+    // Keep the photo visible under the tint. Check text against the worst wall pixel.
+    const opacity = lightWallpaper
+      ? 0.58
+      : Math.max(0.60, Math.ceil(100 * (255 - 117) / (255 - Math.max(...rgb))) / 100);
+    const extremeWall = lightWallpaper ? 0 : 255;
+    const blended = rgb.map(channel => opacity * channel + (1 - opacity) * extremeWall);
+    const brightness = luminance(blended.map(linearize));
 
     return {
-      background: `rgb(${rgb.join(", ")})`,
-      foreground: contrastWithWhite > contrastWithBlack ? "#fff" : "#000",
-      contrast: Math.max(contrastWithWhite, contrastWithBlack),
+      background: `rgba(${rgb.join(", ")}, ${opacity})`,
+      foreground: lightWallpaper ? "#000" : "#fff",
+      contrast: lightWallpaper ? (brightness + 0.05) / 0.05 : 1.05 / (brightness + 0.05),
     };
   }
 
@@ -281,7 +289,7 @@
   window.RochePlugin.register({
     id: pluginId,
     name: "Char 气泡随壁纸取色",
-    version: "1.0.0",
+    version: "1.1.0",
     apps: [{
       id: pluginId + "-settings",
       name: "气泡取色",
