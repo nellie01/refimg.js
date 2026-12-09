@@ -21,13 +21,51 @@
     return linearRgb.reduce((sum, channel, index) => sum + channel * lumaWeights[index], 0);
   }
 
+  function blendedLuminance(fill, wall, opacity) {
+    return luminance(fill.map((channel, index) =>
+      linearize(channel * opacity + wall[index] * (1 - opacity)),
+    ));
+  }
+
+  function lightWallpaperPalette(wallpaperRgb, wallBrightness, darkestWall) {
+    const wallGray = encodeSrgb(wallBrightness);
+    const gray = 152 + 0.33 * (wallGray - encodeSrgb(0.70));
+    const offsets = [-3, 3, 13];
+    const rgb = wallpaperRgb.map((channel, index) =>
+      Math.round(gray + offsets[index] + 0.40 * (channel - wallGray)),
+    );
+
+    // Keep near-white wallpaper legible through the glass while separating the
+    // silhouette from the background and protecting black text over dark objects.
+    let opacity = 0.58;
+    for (let percent = 58; percent <= 76; percent++) {
+      opacity = percent / 100;
+      const textContrast = (blendedLuminance(rgb, darkestWall, opacity) + 0.05) / 0.05;
+      const bubbleContrast = (wallBrightness + 0.05) /
+        (blendedLuminance(rgb, wallpaperRgb, opacity) + 0.05);
+      if (textContrast >= 4.5 && bubbleContrast >= 1.60) break;
+    }
+    return { rgb, opacity, foreground: "#000" };
+  }
+
   function wallpaperPalette(pixels) {
     const total = [0, 0, 0];
     let weight = 0;
+    let darkestWall = [255, 255, 255];
+    let darkestBrightness = 1;
     for (let index = 0; index + 3 < pixels.length; index += 4) {
       const alpha = pixels[index + 3] / 255;
+      if (alpha === 0) continue;
+
+      const pixel = [pixels[index], pixels[index + 1], pixels[index + 2]];
+      const linear = pixel.map(linearize);
+      const brightness = luminance(linear);
+      if (brightness < darkestBrightness) {
+        darkestBrightness = brightness;
+        darkestWall = pixel;
+      }
       for (let channel = 0; channel < total.length; channel++) {
-        total[channel] += linearize(pixels[index + channel]) * alpha;
+        total[channel] += linear[channel] * alpha;
       }
       weight += alpha;
     }
@@ -35,28 +73,23 @@
 
     const sample = total.map(channel => channel / weight);
     const wallpaperRgb = sample.map(encodeSrgb);
-    const lightWallpaper = luminance(sample) >= 0.70;
-    const shade = lightWallpaper ? 211 : 6;
-    const strength = lightWallpaper ? 0.16 : 0.18;
-    const rgb = wallpaperRgb.map(channel => Math.round(shade + strength * channel));
-
-    // Keep the photo visible under the tint. Check text against the worst wall pixel.
-    const opacity = lightWallpaper
-      ? 0.58
-      : Math.max(0.60, Math.ceil(100 * (255 - 117) / (255 - Math.max(...rgb))) / 100);
-    const extremeWall = lightWallpaper ? 0 : 255;
-    const blended = rgb.map(channel => opacity * channel + (1 - opacity) * extremeWall);
-    const brightness = luminance(blended.map(linearize));
-
+    const wallBrightness = luminance(sample);
+    let palette;
+    if (wallBrightness >= 0.70) {
+      palette = lightWallpaperPalette(wallpaperRgb, wallBrightness, darkestWall);
+    } else {
+      const rgb = wallpaperRgb.map(channel => Math.round(6 + 0.18 * channel));
+      const opacity = Math.max(0.60, Math.ceil(100 * (255 - 117) / (255 - Math.max(...rgb))) / 100);
+      palette = { rgb, opacity, foreground: "#fff" };
+    }
     return {
-      background: `rgba(${rgb.join(", ")}, ${opacity})`,
-      foreground: lightWallpaper ? "#000" : "#fff",
-      contrast: lightWallpaper ? (brightness + 0.05) / 0.05 : 1.05 / (brightness + 0.05),
+      background: `rgba(${palette.rgb.join(", ")}, ${palette.opacity})`,
+      foreground: palette.foreground,
     };
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.1.1";
+  const version = "1.1.2";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
