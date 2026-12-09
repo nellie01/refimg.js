@@ -1,0 +1,727 @@
+(() => {
+  "use strict";
+  if (typeof window.RochePlugin?.register !== "function") return;
+
+  const lumaWeights = [0.2126, 0.7152, 0.0722];
+
+  function linearize(value) {
+    const channel = value / 255;
+    return channel <= 0.04045
+      ? channel / 12.92
+      : ((channel + 0.055) / 1.055) ** 2.4;
+  }
+
+  function encodeSrgb(linear) {
+    return 255 * (linear <= 0.0031308
+      ? linear * 12.92
+      : 1.055 * linear ** (1 / 2.4) - 0.055);
+  }
+
+  function luminance(linearRgb) {
+    return linearRgb.reduce((sum, channel, index) => sum + channel * lumaWeights[index], 0);
+  }
+
+  function blendedLuminance(fill, wall, opacity) {
+    return luminance(fill.map((channel, index) =>
+      linearize(channel * opacity + wall[index] * (1 - opacity)),
+    ));
+  }
+
+  function lightWallpaperPalette(wallpaperRgb, wallBrightness, darkestWall) {
+    const wallGray = encodeSrgb(wallBrightness);
+    const gray = 176 + 0.33 * (wallGray - encodeSrgb(0.70));
+    const offsets = [-3, 3, 13];
+    const rgb = wallpaperRgb.map((channel, index) =>
+      Math.round(gray + offsets[index] + 0.40 * (channel - wallGray)),
+    );
+
+    // Keep near-white wallpaper legible through the glass while separating the
+    // silhouette from the background and protecting black text over dark objects.
+    let opacity = 0.58;
+    for (let percent = 58; percent <= 76; percent++) {
+      opacity = percent / 100;
+      const textContrast = (blendedLuminance(rgb, darkestWall, opacity) + 0.05) / 0.05;
+      const bubbleContrast = (wallBrightness + 0.05) /
+        (blendedLuminance(rgb, wallpaperRgb, opacity) + 0.05);
+      if (textContrast >= 4.5 && bubbleContrast >= 1.38) break;
+    }
+    return { rgb, opacity, foreground: "#000" };
+  }
+
+  function wallpaperPalette(pixels) {
+    const total = [0, 0, 0];
+    let weight = 0;
+    let darkestWall = [255, 255, 255];
+    let darkestBrightness = 1;
+    for (let index = 0; index + 3 < pixels.length; index += 4) {
+      const alpha = pixels[index + 3] / 255;
+      if (alpha === 0) continue;
+
+      const pixel = [pixels[index], pixels[index + 1], pixels[index + 2]];
+      const linear = pixel.map(linearize);
+      const brightness = luminance(linear);
+      if (brightness < darkestBrightness) {
+        darkestBrightness = brightness;
+        darkestWall = pixel;
+      }
+      for (let channel = 0; channel < total.length; channel++) {
+        total[channel] += linear[channel] * alpha;
+      }
+      weight += alpha;
+    }
+    if (weight === 0) return null;
+
+    const sample = total.map(channel => channel / weight);
+    const wallpaperRgb = sample.map(encodeSrgb);
+    const wallBrightness = luminance(sample);
+    let palette;
+    if (wallBrightness >= 0.70) {
+      palette = lightWallpaperPalette(wallpaperRgb, wallBrightness, darkestWall);
+    } else {
+      const rgb = wallpaperRgb.map(channel => Math.round(6 + 0.18 * channel));
+      const opacity = Math.max(0.60, Math.ceil(100 * (255 - 117) / (255 - Math.max(...rgb))) / 100);
+      palette = { rgb, opacity, foreground: "#fff" };
+    }
+    return {
+      background: `rgba(${palette.rgb.join(", ")}, ${palette.opacity})`,
+      foreground: palette.foreground,
+    };
+  }
+
+  const pluginId = "roche-char-wallpaper-palette";
+  const version = "1.2.1";
+  const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
+  const broadcastKey = pluginId + ".enabled";
+  const paletteAttribute = "data-roche-adaptive-char-palette";
+  const backgroundVariable = "--roche-adaptive-char-background";
+  const foregroundVariable = "--roche-adaptive-char-foreground";
+  const roomSelector = ".chat-viewport-root";
+  const wallpaperHint = /wallpaper|(?:^|[\s_-])(?:background|bg|backdrop)(?:$|[\s_-])/i;
+  const excludedLayer = ".chat-message-row, .chat-message-content, .chat-header, .legacy-bottom-bar";
+  const originalReceived = ".chat-bubble--text.chat-bubble--received > .message-text";
+  const translationSpan =
+    ":has(> span:first-child > .translation-block):not(:has(strong,em,code,b,i,u,s,del,br)) > span:first-child";
+  const chatScope = roomSelector + "[" + paletteAttribute + "] ";
+  const css = [
+    chatScope + originalReceived + " { color: var(" + foregroundVariable + ") !important; }",
+    chatScope + originalReceived + "::before,",
+    chatScope + originalReceived + "::after,",
+    chatScope + originalReceived + translationSpan + "::before,",
+    chatScope + originalReceived + translationSpan + "::after {",
+    "  background: var(" + backgroundVariable + ") !important;",
+    "}",
+  ].join("\n");
+
+  function isWallpaperLayer(element) {
+    return element.hasAttribute("data-wallpaper") ||
+      wallpaperHint.test((element.getAttribute("class") || "") + " " + element.id);
+  }
+
+  function coversRoom(element, roomBox) {
+    const box = element.getBoundingClientRect();
+    const width = Math.min(box.right, roomBox.right) - Math.max(box.left, roomBox.left);
+    const height = Math.min(box.bottom, roomBox.bottom) - Math.max(box.top, roomBox.top);
+    return width >= roomBox.width * 0.75 && height >= roomBox.height * 0.75;
+  }
+
+  function safeImageUrl(value) {
+    if (!value) return null;
+    try {
+      const url = new URL(value, document.baseURI);
+      if (url.protocol === "data:") return /^data:image\//i.test(url.href) ? url.href : null;
+      if (["http:", "https:", "blob:"].includes(url.protocol)) return url.href;
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  function firstBackgroundUrl(value) {
+    const match = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*?))\s*\)/i.exec(value || "");
+    return match ? safeImageUrl(match[1] ?? match[2] ?? match[3]) : null;
+  }
+
+  function readWallpaper(room) {
+    const roomBox = room.getBoundingClientRect();
+    const scroll = room.querySelector(".chat-scroll-area");
+    const candidates = new Map([[room, 100]]);
+    if (scroll) candidates.set(scroll, 95);
+
+    // Wallpaper may be an inline background or a cover layer under the messages.
+    for (const layer of room.querySelectorAll(
+      ':scope > *, :scope > * > *, [data-wallpaper], [class*="wallpaper" i], [class*="background" i], [class*="-bg" i]',
+    )) {
+      if (layer.closest(excludedLayer) || !coversRoom(layer, roomBox)) continue;
+      const named = isWallpaperLayer(layer);
+      if (!named && !["absolute", "fixed"].includes(getComputedStyle(layer).position)) continue;
+      candidates.set(layer, Math.max(candidates.get(layer) || 0, named ? 120 : 80));
+    }
+
+    const parent = room.parentElement;
+    if (parent && /chat/i.test(parent.getAttribute("class") || "") && coversRoom(parent, roomBox)) {
+      candidates.set(parent, 65);
+      for (const layer of parent.children) {
+        if (layer !== room && isWallpaperLayer(layer) && coversRoom(layer, roomBox)) {
+          candidates.set(layer, 110);
+        }
+      }
+    }
+
+    let solid = null;
+    for (const [layer] of [...candidates].sort((a, b) => b[1] - a[1])) {
+      const style = getComputedStyle(layer);
+      if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) continue;
+      const raw = layer.style.backgroundImage || style.backgroundImage;
+      const cssUrl = firstBackgroundUrl(raw);
+      const url = cssUrl || (layer.tagName === "IMG"
+        ? safeImageUrl(layer.currentSrc || layer.getAttribute("src"))
+        : null);
+      if (url) return { kind: "image", value: url, layer, objectImage: !cssUrl };
+
+      const color = layer.style.backgroundColor ||
+        (isWallpaperLayer(layer) ? style.backgroundColor : "");
+      if (!solid && color && color !== "transparent" && color !== "rgba(0, 0, 0, 0)") solid = color;
+    }
+    return solid ? { kind: "color", value: solid } : null;
+  }
+
+  async function sampleWallpaper(source) {
+    const canvas = document.createElement("canvas");
+    if (source.kind === "color") {
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      ctx.fillStyle = source.value;
+      ctx.fillRect(0, 0, 1, 1);
+      return { palette: wallpaperPalette(ctx.getImageData(0, 0, 1, 1).data) };
+    }
+
+    const image = new Image();
+    const url = new URL(source.value);
+    if (["http:", "https:"].includes(url.protocol) && url.origin !== location.origin) {
+      image.crossOrigin = "anonymous";
+      image.referrerPolicy = "no-referrer";
+    }
+    const loaded = new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = reject;
+    });
+    image.src = source.value;
+    await loaded;
+    if (!image.naturalWidth || !image.naturalHeight) return null;
+
+    const scale = 84 / Math.max(image.naturalWidth, image.naturalHeight);
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const palette = wallpaperPalette(imageData.data);
+    const light = imageBrightness(imageData.data) >= 0.48;
+    if (!palette || typeof ctx.putImageData !== "function") return { palette };
+    blurWallpaper(imageData);
+    ctx.putImageData(imageData, 0, 0);
+    return {
+      palette,
+      texture: {
+        url: canvas.toDataURL("image/png"),
+        light,
+        width: image.naturalWidth,
+        height: image.naturalHeight,
+        sampleWidth: imageData.width,
+        sampleHeight: imageData.height,
+        brightest: light ? null : brightestChannels(imageData.data),
+      },
+    };
+  }
+
+  const glassHost = "data-roche-local-glass-host";
+  const textureVariable = "--roche-local-glass-texture";
+  const glassVisible = "data-roche-local-glass-visible";
+  const glassTone = "data-roche-local-glass-tone";
+  const glassOutline = "data-roche-local-glass-outline";
+  const glassFill = "data-roche-local-glass-fill";
+  const veilOpacity = "--roche-local-glass-dark-opacity";
+
+  const glassCss = `
+    ${chatScope} [${glassHost}]::before {
+      opacity: 0 !important;
+    }
+    [${glassOutline}] {
+      position: absolute;
+      display: block;
+      z-index: -1;
+      pointer-events: none;
+      user-select: none;
+      --roche-local-glass-rim: rgba(89, 78, 61, .20);
+      filter: drop-shadow(.7px 0 0 var(--roche-local-glass-rim))
+        drop-shadow(-.7px 0 0 var(--roche-local-glass-rim))
+        drop-shadow(0 .7px 0 var(--roche-local-glass-rim))
+        drop-shadow(0 -.7px 0 var(--roche-local-glass-rim));
+    }
+    [${glassTone}="dark"] [${glassOutline}] {
+      --roche-local-glass-rim: rgba(238, 247, 251, .20);
+    }
+    [${glassFill}] {
+      position: absolute;
+      inset: 0;
+      display: block;
+      pointer-events: none;
+      --roche-local-glass-veil: rgba(236, 235, 229, .59);
+      background-image: linear-gradient(var(--roche-local-glass-veil), var(--roche-local-glass-veil)), var(${textureVariable});
+      background-repeat: no-repeat;
+    }
+    [${glassTone}="dark"] [${glassFill}] {
+      --roche-local-glass-veil: rgba(23, 29, 34, var(${veilOpacity}, .64));
+    }
+    ${chatScope}${originalReceived}[${glassVisible}][${glassTone}="light"] { color: #111114 !important; }
+    ${chatScope}${originalReceived}[${glassVisible}][${glassTone}="dark"] { color: #fff !important; }
+  `;
+
+  function blurWallpaper(imageData, radius = 2) {
+    const { data, width, height } = imageData;
+    const intermediate = new Uint8ClampedArray(data.length);
+    for (const horizontal of [true, false]) {
+      const source = horizontal ? data : intermediate;
+      const target = horizontal ? intermediate : data;
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const sum = [0, 0, 0, 0];
+          for (let step = -radius; step <= radius; step++) {
+            const sx = horizontal ? Math.min(width - 1, Math.max(0, x + step)) : x;
+            const sy = horizontal ? y : Math.min(height - 1, Math.max(0, y + step));
+            const origin = (sy * width + sx) * 4;
+            for (let channel = 0; channel < 4; channel++) sum[channel] += source[origin + channel];
+          }
+          const point = (y * width + x) * 4;
+          for (let channel = 0; channel < 4; channel++) target[point + channel] = sum[channel] / (2 * radius + 1);
+        }
+      }
+    }
+  }
+
+  function imageBrightness(data) {
+    let sum = 0;
+    let weight = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const alpha = data[i + 3] / 255;
+      sum += luminance([linearize(data[i]), linearize(data[i + 1]), linearize(data[i + 2])]) * alpha;
+      weight += alpha;
+    }
+    return weight ? sum / weight : 1;
+  }
+
+  function brightestChannels(pixels) {
+    const result = new Uint8Array(pixels.length / 4);
+    for (let i = 0; i < result.length; i++) {
+      const index = i * 4;
+      result[i] = pixels[index + 3] < 254 ? 255
+        : Math.max(pixels[index], pixels[index + 1], pixels[index + 2]);
+    }
+    return result;
+  }
+
+  function darkGlassOpacity(texture, wall, bubble) {
+    const { sampleWidth, sampleHeight, brightest } = texture;
+    if (!brightest || bubble.left < wall.left || bubble.top < wall.top ||
+        bubble.right > wall.left + wall.width || bubble.bottom > wall.top + wall.height) return .64;
+
+    const sx = sampleWidth / wall.width;
+    const sy = sampleHeight / wall.height;
+    const x0 = Math.max(0, Math.floor((bubble.left - wall.left) * sx) - 1);
+    const y0 = Math.max(0, Math.floor((bubble.top - wall.top) * sy) - 1);
+    const x1 = Math.min(sampleWidth - 1, Math.ceil((bubble.right - wall.left) * sx));
+    const y1 = Math.min(sampleHeight - 1, Math.ceil((bubble.bottom - wall.top) * sy));
+    let maxChannel = 0;
+    for (let y = y0; y <= y1; y++) {
+      const row = y * sampleWidth;
+      for (let x = x0; x <= x1; x++) maxChannel = Math.max(maxChannel, brightest[row + x]);
+    }
+
+    // Keep white type readable over bright regions in otherwise dark wallpaper.
+    if (maxChannel <= 115) return .46;
+    return Math.max(.46, Math.ceil(100 * (maxChannel - 115) / (maxChannel - 34)) / 100);
+  }
+
+  function sizeLength(token, boxSize) {
+    if (!token || token === "auto") return null;
+    if (token.endsWith("%")) return boxSize * parseFloat(token) / 100;
+    if (/^(?:0|[0-9.]+px)$/.test(token)) return parseFloat(token);
+    return null;
+  }
+
+  function positionOffset(token, spare) {
+    if (token === "left" || token === "top") return 0;
+    if (token === "right" || token === "bottom") return spare;
+    if (!token || token === "center") return spare / 2;
+    if (token.endsWith("%")) return spare * parseFloat(token) / 100;
+    if (token.endsWith("px") || token === "0") return parseFloat(token);
+    return spare / 2;
+  }
+
+  function wallpaperPlacement(source, texture) {
+    const layer = source.layer;
+    if (!layer?.isConnected) return null;
+    const style = getComputedStyle(layer);
+    const rect = layer.getBoundingClientRect();
+    let box = { left: rect.left, top: rect.top, width: rect.width, height: rect.height };
+    if (!box.width || !box.height) return null;
+    const objectImage = source.objectImage;
+    if (!objectImage && style.backgroundAttachment === "fixed") {
+      box = { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight };
+    } else if (!objectImage && style.backgroundAttachment === "local") {
+      box.left -= layer.scrollLeft;
+      box.top -= layer.scrollTop;
+      box.width = Math.max(box.width, layer.scrollWidth);
+      box.height = Math.max(box.height, layer.scrollHeight);
+    }
+
+    const size = objectImage ? style.objectFit : (style.backgroundSize || "auto").split(",")[0].trim();
+    const positions = (objectImage ? style.objectPosition : style.backgroundPosition || "").split(",")[0].trim();
+    const sourceWidth = texture.width;
+    const sourceHeight = texture.height;
+    let width;
+    let height;
+    if (size === "cover" || size === "contain" || size === "scale-down") {
+      const x = box.width / sourceWidth;
+      const y = box.height / sourceHeight;
+      const scale = size === "cover" ? Math.max(x, y)
+        : Math.min(x, y, size === "scale-down" ? 1 : Infinity);
+      width = sourceWidth * scale;
+      height = sourceHeight * scale;
+    } else if (objectImage && (!size || size === "fill")) {
+      width = box.width;
+      height = box.height;
+    } else {
+      const [a, b] = size.split(/\s+/);
+      const w = sizeLength(a, box.width);
+      const h = sizeLength(b, box.height);
+      width = w ?? (h === null ? sourceWidth : h * sourceWidth / sourceHeight);
+      height = h ?? (w === null ? sourceHeight : w * sourceHeight / sourceWidth);
+    }
+    if (!(width > 0 && height > 0)) return null;
+
+    if (positions.startsWith("calc(") || positions.split(/\s+/).length > 2) return null;
+    const [x, y] = positions.split(/\s+/);
+    return {
+      left: box.left + positionOffset(x, box.width - width),
+      top: box.top + positionOffset(y, box.height - height),
+      width,
+      height,
+    };
+  }
+
+  function removeGlass(decor) {
+    decor.text.removeAttribute(glassVisible);
+    decor.text.removeAttribute(glassTone);
+    decor.host.removeAttribute(glassHost);
+    decor.outline.remove();
+  }
+
+  const translatedText = translationSpan.slice(0, translationSpan.lastIndexOf(" > span:first-child"));
+
+  function getGlassHost(text) {
+    return text.matches(translatedText) ? text.firstElementChild : text;
+  }
+
+  function putStyle(element, name, value) {
+    if (value && element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value);
+  }
+
+  function mirrorGlassShape(decor, original) {
+    const mask = original.maskImage || original.webkitMaskImage;
+    if (original.content === "none" || !mask || mask === "none" ||
+        !original.getPropertyValue("--im-joined-shape").trim()) return false;
+    for (const property of ["top", "right", "bottom", "left", "grid-area"]) {
+      putStyle(decor.outline, property, original.getPropertyValue(property));
+    }
+    for (const property of [
+      "mask-image", "mask-position", "mask-size", "mask-repeat", "mask-origin", "mask-clip",
+      "mask-composite", "-webkit-mask-image", "-webkit-mask-position", "-webkit-mask-size",
+      "-webkit-mask-repeat", "-webkit-mask-origin", "-webkit-mask-clip", "-webkit-mask-composite",
+      "border-radius",
+    ]) {
+      putStyle(decor.fill, property, original.getPropertyValue(property));
+    }
+    return true;
+  }
+
+  function createGlass(text) {
+    const host = getGlassHost(text);
+    if (!host) return null;
+    const outline = document.createElement("span");
+    outline.setAttribute("aria-hidden", "true");
+    outline.setAttribute(glassOutline, "");
+    const fill = document.createElement("span");
+    fill.setAttribute(glassFill, "");
+    outline.append(fill);
+    const decor = { text, host, outline, fill, position: "", size: "" };
+    if (!mirrorGlassShape(decor, getComputedStyle(host, "::before"))) return null;
+    host.append(outline);
+    return decor;
+  }
+
+  function createGlassController(room, state) {
+    const decorations = new Map();
+    const visible = new Set();
+    const observed = new Set();
+    let frame = null;
+    const scroll = room.querySelector(".chat-scroll-area");
+
+    function render() {
+      frame = null;
+      if (!room.isConnected || document.visibilityState === "hidden") return;
+      const wall = wallpaperPlacement(state.source, state.texture);
+      for (const [text, decor] of decorations) {
+        if (visible.has(text) && wall && text.isConnected && text.contains(decor.host)) continue;
+        removeGlass(decor);
+        decorations.delete(text);
+      }
+      if (!wall) return;
+
+      const tone = state.texture.light ? "light" : "dark";
+      for (const text of visible) {
+        if (!text.isConnected) continue;
+        let decor = decorations.get(text);
+        if (!decor) {
+          decor = createGlass(text);
+          if (!decor) continue;
+          decorations.set(text, decor);
+        }
+        const box = decor.outline.getBoundingClientRect();
+        if (!box.width || !box.height) {
+          removeGlass(decor);
+          decorations.delete(text);
+          continue;
+        }
+        const position = `0 0, ${Math.round(wall.left - box.left)}px ${Math.round(wall.top - box.top)}px`;
+        const size = `100% 100%, ${Math.round(wall.width)}px ${Math.round(wall.height)}px`;
+        if (decor.position !== position || decor.size !== size) {
+          decor.fill.style.backgroundPosition = position;
+          decor.fill.style.backgroundSize = size;
+          decor.position = position;
+          decor.size = size;
+        }
+        if (tone === "dark") {
+          const opacity = darkGlassOpacity(state.texture, wall, box);
+          putStyle(decor.fill, veilOpacity, String(opacity));
+        }
+        if (!text.hasAttribute(glassVisible)) {
+          text.setAttribute(glassVisible, "");
+          text.setAttribute(glassTone, tone);
+          decor.host.setAttribute(glassHost, "");
+        }
+      }
+    }
+
+    function schedule() {
+      if (frame !== null) return;
+      frame = window.requestAnimationFrame(render);
+    }
+
+    const observer = typeof IntersectionObserver === "function" ? new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) {
+        if (isIntersecting) visible.add(target);
+        else visible.delete(target);
+      }
+      schedule();
+    }, { root: scroll, rootMargin: "48px" }) : null;
+
+    function sync() {
+      const all = new Set(room.querySelectorAll(originalReceived));
+      for (const [text, decor] of decorations) {
+        if (all.has(text) && getGlassHost(text) === decor.host &&
+            mirrorGlassShape(decor, getComputedStyle(decor.host, "::before"))) continue;
+        removeGlass(decor);
+        decorations.delete(text);
+      }
+      for (const text of observed) {
+        if (all.has(text)) continue;
+        observer?.unobserve(text);
+        observed.delete(text);
+        visible.delete(text);
+      }
+      for (const text of all) {
+        if (observed.has(text)) continue;
+        observed.add(text);
+        if (observer) observer.observe(text);
+        else visible.add(text);
+      }
+      schedule();
+    }
+
+    room.style.setProperty(textureVariable, `url("${state.texture.url}")`);
+    room.addEventListener("scroll", schedule, { passive: true, capture: true });
+    window.addEventListener("resize", schedule, { passive: true });
+    return {
+      sync,
+      dispose() {
+        if (frame !== null) window.cancelAnimationFrame(frame);
+        observer?.disconnect();
+        room.removeEventListener("scroll", schedule, true);
+        window.removeEventListener("resize", schedule);
+        for (const decor of decorations.values()) removeGlass(decor);
+        room.style.removeProperty(textureVariable);
+      },
+    };
+  }
+
+  function clearPalette(room) {
+    room.removeAttribute(paletteAttribute);
+    room.style.removeProperty(backgroundVariable);
+    room.style.removeProperty(foregroundVariable);
+  }
+
+  function startPlugin() {
+    window[runtimeKey]?.dispose();
+    document.getElementById(pluginId)?.remove();
+    const sheet = document.createElement("style");
+    sheet.id = pluginId;
+    sheet.textContent = css + glassCss;
+    document.head.append(sheet);
+
+    const activeRooms = new Map();
+    const listeners = new Set();
+    let enabled = true;
+    let lastStatus = "";
+    try { enabled = localStorage.getItem(broadcastKey) !== "off"; } catch { /* no persistence */ }
+
+    function status(text) {
+      lastStatus = text;
+      for (const listener of listeners) listener(text);
+    }
+
+    async function update(room, source, key) {
+      activeRooms.get(room)?.glass?.dispose();
+      const state = { key, source, status: "正在读取当前壁纸" };
+      activeRooms.set(room, state);
+      clearPalette(room);
+      status(state.status);
+      let result;
+      try { result = await sampleWallpaper(source); } catch { /* unreadable image */ }
+
+      if (activeRooms.get(room) !== state || !room.isConnected) return;
+      const palette = result?.palette;
+      if (!palette) {
+        state.status = "当前壁纸无法取色，已使用主题原色";
+        status(state.status);
+        return;
+      }
+      room.style.setProperty(backgroundVariable, palette.background);
+      room.style.setProperty(foregroundVariable, palette.foreground);
+      room.setAttribute(paletteAttribute, "");
+      if (result.texture) {
+        state.texture = result.texture;
+        state.glass = createGlassController(room, state);
+        state.glass.sync();
+      }
+      state.status = state.glass ? "正在使用当前壁纸的局部玻璃效果" : "已按当前壁纸取色";
+      status(state.status);
+    }
+
+    function refresh() {
+      if (!enabled || document.visibilityState === "hidden") return;
+      const visibleRooms = new Set([...document.querySelectorAll(roomSelector)].filter(room => {
+        const box = room.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && getComputedStyle(room).visibility !== "hidden";
+      }));
+      for (const room of activeRooms.keys()) {
+        if (!visibleRooms.has(room)) clearRoom(room);
+      }
+      if (visibleRooms.size === 0) status("等待打开聊天室");
+      for (const room of visibleRooms) {
+        const source = readWallpaper(room);
+        if (!source) {
+          if (activeRooms.has(room)) clearRoom(room);
+          status("未检测到聊天壁纸，使用主题原色");
+          continue;
+        }
+        const key = source.kind + ":" + source.value;
+        const active = activeRooms.get(room);
+        if (active?.key !== key || active.source.layer !== source.layer) void update(room, source, key);
+        else active.glass?.sync();
+      }
+    }
+
+    function clearRoom(room) {
+      activeRooms.get(room)?.glass?.dispose();
+      clearPalette(room);
+      activeRooms.delete(room);
+    }
+
+    function setEnabled(next) {
+      enabled = next;
+      try { localStorage.setItem(broadcastKey, next ? "on" : "off"); } catch { /* no persistence */ }
+      if (next) {
+        status("等待打开聊天室");
+        refresh();
+      } else {
+        for (const room of activeRooms.keys()) clearRoom(room);
+        status("已关闭，使用主题原色");
+      }
+    }
+
+    const refreshTimer = window.setInterval(refresh, 750);
+    document.addEventListener("visibilitychange", refresh);
+    if (enabled) refresh();
+    else status("已关闭，使用主题原色");
+
+    return {
+      subscribe(listener) {
+        listeners.add(listener);
+        listener(lastStatus);
+        return () => listeners.delete(listener);
+      },
+      isEnabled: () => enabled,
+      setEnabled,
+      dispose() {
+        window.clearInterval(refreshTimer);
+        document.removeEventListener("visibilitychange", refresh);
+        for (const room of activeRooms.keys()) clearRoom(room);
+        listeners.clear();
+        sheet.remove();
+      },
+    };
+  }
+
+  const app = startPlugin();
+  window[runtimeKey] = app;
+
+  let unsubscribe;
+  window.RochePlugin.register({
+    id: pluginId,
+    name: "Char 气泡随壁纸取色",
+    version,
+    apps: [{
+      id: pluginId + "-settings",
+      name: "气泡取色",
+      icon: "extension",
+      mount(container, api) {
+        const heading = document.createElement("h2");
+        heading.textContent = "Char 气泡随壁纸取色";
+        const build = document.createElement("p");
+        build.textContent = `已运行版本 ${version}`;
+        const status = document.createElement("p");
+        status.setAttribute("role", "status");
+        const toggle = document.createElement("button");
+        const close = document.createElement("button");
+        close.type = toggle.type = "button";
+        close.textContent = "返回 Roche";
+        close.addEventListener("click", () => api.ui.closeApp());
+        toggle.addEventListener("click", () => app.setEnabled(!app.isEnabled()));
+        container.replaceChildren(heading, build, status, toggle, close);
+        unsubscribe?.();
+        unsubscribe = app.subscribe(message => {
+          status.textContent = message;
+          toggle.textContent = app.isEnabled() ? "关闭自动取色" : "开启自动取色";
+        });
+      },
+      unmount(container, api) {
+        unsubscribe?.();
+        unsubscribe = undefined;
+        container.replaceChildren();
+      },
+    }],
+  });
+})();

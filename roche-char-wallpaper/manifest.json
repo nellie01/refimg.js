@@ -1,10 +1,10 @@
 {
   "id": "roche-char-wallpaper-palette",
   "name": "Char 气泡随壁纸取色",
-  "version": "1.2.0",
-  "description": "根据每条 Char 气泡所在位置柔化并透出壁纸颜色。",
+  "version": "1.2.1",
+  "description": "Char 气泡局部透色，浅色带淡细边，深色按壁纸亮度调整。",
   "author": "ChatGPT",
-  "entry": "https://raw.githubusercontent.com/nellie01/refimg.js/main/roche-char-wallpaper/char-wallpaper-v1.2.0.js",
+  "entry": "https://raw.githubusercontent.com/nellie01/refimg.js/main/roche-char-wallpaper/char-wallpaper-v1.2.1.js",
   "hash": "",
   "permissions": [
     "ui"

@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.2.0";
+  const version = "1.2.1";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -224,7 +224,15 @@
     ctx.putImageData(imageData, 0, 0);
     return {
       palette,
-      texture: { url: canvas.toDataURL("image/png"), light, width: image.naturalWidth, height: image.naturalHeight },
+      texture: {
+        url: canvas.toDataURL("image/png"),
+        light,
+        width: image.naturalWidth,
+        height: image.naturalHeight,
+        sampleWidth: imageData.width,
+        sampleHeight: imageData.height,
+        brightest: light ? null : brightestChannels(imageData.data),
+      },
     };
   }
 
@@ -234,6 +242,7 @@
   const glassTone = "data-roche-local-glass-tone";
   const glassOutline = "data-roche-local-glass-outline";
   const glassFill = "data-roche-local-glass-fill";
+  const veilOpacity = "--roche-local-glass-dark-opacity";
 
   const glassCss = `
     ${chatScope} [${glassHost}]::before {
@@ -245,22 +254,26 @@
       z-index: -1;
       pointer-events: none;
       user-select: none;
-      filter: drop-shadow(0 0 .65px rgba(57, 54, 49, .44))
-        drop-shadow(0 .5px .34px rgba(57, 54, 49, .12));
+      --roche-local-glass-rim: rgba(89, 78, 61, .20);
+      filter: drop-shadow(.7px 0 0 var(--roche-local-glass-rim))
+        drop-shadow(-.7px 0 0 var(--roche-local-glass-rim))
+        drop-shadow(0 .7px 0 var(--roche-local-glass-rim))
+        drop-shadow(0 -.7px 0 var(--roche-local-glass-rim));
     }
     [${glassTone}="dark"] [${glassOutline}] {
-      filter: drop-shadow(0 0 .65px rgba(255, 255, 255, .38));
+      --roche-local-glass-rim: rgba(238, 247, 251, .20);
     }
     [${glassFill}] {
       position: absolute;
       inset: 0;
       display: block;
       pointer-events: none;
-      background-image: linear-gradient(rgba(253, 253, 247, .70), rgba(253, 253, 247, .70)), var(${textureVariable});
+      --roche-local-glass-veil: rgba(236, 235, 229, .59);
+      background-image: linear-gradient(var(--roche-local-glass-veil), var(--roche-local-glass-veil)), var(${textureVariable});
       background-repeat: no-repeat;
     }
     [${glassTone}="dark"] [${glassFill}] {
-      background-image: linear-gradient(rgba(16, 20, 26, .64), rgba(16, 20, 26, .64)), var(${textureVariable});
+      --roche-local-glass-veil: rgba(23, 29, 34, var(${veilOpacity}, .64));
     }
     ${chatScope}${originalReceived}[${glassVisible}][${glassTone}="light"] { color: #111114 !important; }
     ${chatScope}${originalReceived}[${glassVisible}][${glassTone}="dark"] { color: #fff !important; }
@@ -297,6 +310,38 @@
       weight += alpha;
     }
     return weight ? sum / weight : 1;
+  }
+
+  function brightestChannels(pixels) {
+    const result = new Uint8Array(pixels.length / 4);
+    for (let i = 0; i < result.length; i++) {
+      const index = i * 4;
+      result[i] = pixels[index + 3] < 254 ? 255
+        : Math.max(pixels[index], pixels[index + 1], pixels[index + 2]);
+    }
+    return result;
+  }
+
+  function darkGlassOpacity(texture, wall, bubble) {
+    const { sampleWidth, sampleHeight, brightest } = texture;
+    if (!brightest || bubble.left < wall.left || bubble.top < wall.top ||
+        bubble.right > wall.left + wall.width || bubble.bottom > wall.top + wall.height) return .64;
+
+    const sx = sampleWidth / wall.width;
+    const sy = sampleHeight / wall.height;
+    const x0 = Math.max(0, Math.floor((bubble.left - wall.left) * sx) - 1);
+    const y0 = Math.max(0, Math.floor((bubble.top - wall.top) * sy) - 1);
+    const x1 = Math.min(sampleWidth - 1, Math.ceil((bubble.right - wall.left) * sx));
+    const y1 = Math.min(sampleHeight - 1, Math.ceil((bubble.bottom - wall.top) * sy));
+    let maxChannel = 0;
+    for (let y = y0; y <= y1; y++) {
+      const row = y * sampleWidth;
+      for (let x = x0; x <= x1; x++) maxChannel = Math.max(maxChannel, brightest[row + x]);
+    }
+
+    // Keep white type readable over bright regions in otherwise dark wallpaper.
+    if (maxChannel <= 115) return .46;
+    return Math.max(.46, Math.ceil(100 * (maxChannel - 115) / (maxChannel - 34)) / 100);
   }
 
   function sizeLength(token, boxSize) {
@@ -457,6 +502,10 @@
           decor.fill.style.backgroundSize = size;
           decor.position = position;
           decor.size = size;
+        }
+        if (tone === "dark") {
+          const opacity = darkGlassOpacity(state.texture, wall, box);
+          putStyle(decor.fill, veilOpacity, String(opacity));
         }
         if (!text.hasAttribute(glassVisible)) {
           text.setAttribute(glassVisible, "");
