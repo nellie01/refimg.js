@@ -56,10 +56,12 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
+  const version = "1.1.1";
+  const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
-  const paletteAttribute = "data-roche-char-wallpaper-palette";
-  const backgroundVariable = "--roche-wallpaper-char-background";
-  const foregroundVariable = "--roche-wallpaper-char-foreground";
+  const paletteAttribute = "data-roche-adaptive-char-palette";
+  const backgroundVariable = "--roche-adaptive-char-background";
+  const foregroundVariable = "--roche-adaptive-char-foreground";
   const roomSelector = ".chat-viewport-root";
   const wallpaperHint = /wallpaper|(?:^|[\s_-])(?:background|bg|backdrop)(?:$|[\s_-])/i;
   const excludedLayer = ".chat-message-row, .chat-message-content, .chat-header, .legacy-bottom-bar";
@@ -190,7 +192,8 @@
   }
 
   function startPlugin() {
-    if (document.getElementById(pluginId)) return null;
+    window[runtimeKey]?.dispose();
+    document.getElementById(pluginId)?.remove();
     const sheet = document.createElement("style");
     sheet.id = pluginId;
     sheet.textContent = css;
@@ -266,7 +269,7 @@
       }
     }
 
-    window.setInterval(refresh, 750);
+    const refreshTimer = window.setInterval(refresh, 750);
     document.addEventListener("visibilitychange", refresh);
     if (enabled) refresh();
     else status("已关闭，使用主题原色");
@@ -279,17 +282,25 @@
       },
       isEnabled: () => enabled,
       setEnabled,
+      dispose() {
+        window.clearInterval(refreshTimer);
+        document.removeEventListener("visibilitychange", refresh);
+        for (const room of activeRooms.keys()) clearPalette(room);
+        activeRooms.clear();
+        listeners.clear();
+        sheet.remove();
+      },
     };
   }
 
   const app = startPlugin();
-  if (!app) return;
+  window[runtimeKey] = app;
 
   let unsubscribe;
   window.RochePlugin.register({
     id: pluginId,
     name: "Char 气泡随壁纸取色",
-    version: "1.1.0",
+    version,
     apps: [{
       id: pluginId + "-settings",
       name: "气泡取色",
@@ -297,6 +308,8 @@
       mount(container, api) {
         const heading = document.createElement("h2");
         heading.textContent = "Char 气泡随壁纸取色";
+        const build = document.createElement("p");
+        build.textContent = `已运行版本 ${version}`;
         const status = document.createElement("p");
         status.setAttribute("role", "status");
         const toggle = document.createElement("button");
@@ -305,7 +318,7 @@
         close.textContent = "返回 Roche";
         close.addEventListener("click", () => api.ui.closeApp());
         toggle.addEventListener("click", () => app.setEnabled(!app.isEnabled()));
-        container.replaceChildren(heading, status, toggle, close);
+        container.replaceChildren(heading, build, status, toggle, close);
         unsubscribe?.();
         unsubscribe = app.subscribe(message => {
           status.textContent = message;
