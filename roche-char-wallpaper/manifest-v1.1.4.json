@@ -1,0 +1,12 @@
+{
+  "id": "roche-char-wallpaper-palette",
+  "name": "Char 气泡随壁纸取色",
+  "version": "1.1.4",
+  "description": "从当前聊天壁纸计算颜色，只更新 Char 的文字气泡。",
+  "author": "ChatGPT",
+  "entry": "https://raw.githubusercontent.com/nellie01/refimg.js/main/roche-char-wallpaper/char-wallpaper-v1.1.4.js",
+  "hash": "",
+  "permissions": [
+    "ui"
+  ]
+}
