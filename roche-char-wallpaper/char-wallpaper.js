@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.3.7";
+  const version = "1.3.8";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -428,6 +428,31 @@
     }
     ${roomSelector} [data-roche-composer-overlap] {
       margin-bottom: calc(-1 * var(--roche-composer-overlap)) !important;
+    }
+  `;
+
+  const fullVoiceWave = roomSelector + " .chat-card--voice > div:first-child > div" +
+    ":has(> :nth-child(5 of .chat-voice-wave):nth-last-child(1 of .chat-voice-wave))";
+  const voiceWaveCss = `
+    @supports (width: 1cqw) {
+      ${fullVoiceWave} {
+        container-type: inline-size;
+        gap: 0 !important;
+      }
+      ${fullVoiceWave}::before,
+      ${fullVoiceWave}::after {
+        content: none !important;
+      }
+      ${fullVoiceWave} > .chat-voice-wave {
+        --roche-wave-bar-width: clamp(1px, 2cqw, 2.5px);
+        --roche-wave-bar-margin: max(0px, calc(2cqw - var(--roche-wave-bar-width) / 2));
+        width: var(--roche-wave-bar-width) !important;
+        flex: 0 0 var(--roche-wave-bar-width) !important;
+        margin-inline: var(--roche-wave-bar-margin) !important;
+        /* Copies are painted by the native bars, inheriting their live height and transform. */
+        box-shadow: -40cqw 0 currentColor, -20cqw 0 currentColor,
+          20cqw 0 currentColor, 40cqw 0 currentColor !important;
+      }
     }
   `;
 
@@ -1072,7 +1097,7 @@
     document.getElementById(pluginId)?.remove();
     const sheet = document.createElement("style");
     sheet.id = pluginId;
-    sheet.textContent = css + previewPaletteCss + glassCss + chromeCss;
+    sheet.textContent = css + previewPaletteCss + glassCss + chromeCss + voiceWaveCss;
     document.head.append(sheet);
 
     const activeRooms = new Map();

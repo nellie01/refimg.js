@@ -1,10 +1,10 @@
 {
   "id": "roche-char-wallpaper-palette",
   "name": "Char 气泡随壁纸取色",
-  "version": "1.3.7",
-  "description": "Char 的语音气泡和聊天里的引用预览也会随壁纸透色。",
+  "version": "1.3.8",
+  "description": "整条语音波形跟随 Roche 原生播放动画，Char 语音气泡与引用继续随壁纸透色。",
   "author": "ChatGPT",
-  "entry": "https://raw.githubusercontent.com/nellie01/refimg.js/main/roche-char-wallpaper/char-wallpaper-v1.3.7.js",
+  "entry": "https://raw.githubusercontent.com/nellie01/refimg.js/main/roche-char-wallpaper/char-wallpaper-v1.3.8.js",
   "hash": "",
   "permissions": [
     "ui"
