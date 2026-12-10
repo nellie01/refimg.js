@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.3.3";
+  const version = "1.3.4";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -344,24 +344,28 @@
       border-color: rgba(105, 169, 249, .72) !important;
     }
     ${controlScope}:is(.chat-input-plus, .chat-input-field) {
-      -webkit-backdrop-filter: blur(1px) !important;
-      backdrop-filter: blur(1px) !important;
+      -webkit-backdrop-filter: blur(3px) !important;
+      backdrop-filter: blur(3px) !important;
       box-shadow: inset 0 1px 0 var(--roche-control-highlight) !important;
     }
     ${roomSelector}[${edgeGlass}] .chat-header:has(.chat-header-title)::before,
     ${roomSelector} .legacy-bottom-bar.chat-glass-surface:has(.chat-input-field[${controlGlass}])::before {
       content: none !important;
     }
-    ${roomSelector} .chat-scroll-area[data-roche-composer-fade] {
-      --roche-chat-fade: linear-gradient(to bottom, transparent 0,
-        rgba(0, 0, 0, .18) calc(env(safe-area-inset-top) + 24px), #000 var(--chat-header-space, 106px),
-        #000 var(--roche-composer-fade-start), rgba(0, 0, 0, .46) var(--roche-composer-fade-mid),
-        transparent var(--roche-composer-fade-end));
-      -webkit-mask-image: var(--roche-chat-fade) !important;
-      mask-image: var(--roche-chat-fade) !important;
+    ${roomSelector}[${edgeGlass}] .chat-scroll-area {
+      --roche-header-mask-stops: transparent 0, rgba(0, 0, 0, .18)
+        calc(env(safe-area-inset-top) + 24px), #000 var(--chat-header-space, 106px);
+      --roche-bottom-mask-stops: #000 100%;
+      --roche-chat-mask: linear-gradient(to bottom, var(--roche-header-mask-stops), var(--roche-bottom-mask-stops));
+      -webkit-mask-image: var(--roche-chat-mask) !important;
+      mask-image: var(--roche-chat-mask) !important;
+    }
+    ${roomSelector}[${edgeGlass}] .chat-scroll-area[data-roche-composer-fade] {
+      --roche-bottom-mask-stops: #000 var(--roche-composer-fade-start),
+        rgba(0, 0, 0, .46) var(--roche-composer-fade-mid), transparent var(--roche-composer-fade-end);
       padding-bottom: var(--roche-composer-scroll-padding) !important;
     }
-    ${roomSelector} .chat-scroll-area[data-roche-composer-overlap] {
+    ${roomSelector} [data-roche-composer-overlap] {
       margin-bottom: calc(-1 * var(--roche-composer-overlap)) !important;
     }
   `;
@@ -523,20 +527,16 @@
     return pixels[offset + 3] >= 250 ? Array.from(pixels.subarray(offset, offset + 3)) : null;
   }
 
-  function footerTone(pixels, roomTone) {
-    const brightness = pixels.filter(Boolean).map(pixel => luminance(pixel.map(linearize)));
-    if (!brightness.length) return roomTone;
-    const mean = brightness.reduce((sum, value) => sum + value, 0) / brightness.length;
-    return mean >= .40 && Math.min(...brightness) >= .30 ? "light" : "dark";
-  }
-
   function controlTintAt(wallPixel, tone, isFooterControl) {
     const light = tone === "light";
     const base = light ? [244, 242, 235] : [22, 32, 45];
-    const rgb = wallPixel
-      ? base.map((channel, i) => Math.round(channel * .72 + wallPixel[i] * .28))
-      : base;
-    if (light) return `rgba(${rgb.join(", ")}, ${isFooterControl ? .18 : .54})`;
+    let rgb = base;
+    if (wallPixel) {
+      rgb = isFooterControl && !light
+        ? wallPixel.map(channel => Math.round(8 + channel * .24))
+        : base.map((channel, i) => Math.round(channel * .72 + wallPixel[i] * .28));
+    }
+    if (light) return `rgba(${rgb.join(", ")}, ${isFooterControl ? .28 : .54})`;
     if (!wallPixel) return `rgba(${rgb.join(", ")}, ${isFooterControl ? .32 : .55})`;
 
     // Leave dark wallpaper visible while protecting white labels over bright patches.
@@ -560,10 +560,9 @@
       const pixels = fractions.map(fraction =>
         wallpaperPixel(texture, wall, box.left + box.width * fraction, box.top + box.height / 2),
       );
-      const controlTone = isFooterControl ? footerTone(pixels, tone) : tone;
-      const stops = pixels.map(pixel => controlTintAt(pixel, controlTone, isFooterControl));
+      const stops = pixels.map(pixel => controlTintAt(pixel, tone, isFooterControl));
       putStyle(control, controlTint, `linear-gradient(90deg, ${stops.join(", ")})`);
-      if (control.getAttribute(controlGlass) !== controlTone) control.setAttribute(controlGlass, controlTone);
+      if (control.getAttribute(controlGlass) !== tone) control.setAttribute(controlGlass, tone);
     }
   }
 
@@ -571,57 +570,76 @@
   const overlapAttribute = "data-roche-composer-overlap";
   const overlapVariable = "--roche-composer-overlap";
 
-  function clearComposerFade(scroll) {
+  function clearComposerOverlap(layout) {
+    if (!layout.lane) return;
+    layout.lane.removeAttribute(overlapAttribute);
+    layout.lane.style.removeProperty(overlapVariable);
+    layout.lane = null;
+  }
+
+  function clearComposerFade(scroll, layout) {
+    clearComposerOverlap(layout);
     if (!scroll) return;
     scroll.removeAttribute(fadeAttribute);
-    scroll.removeAttribute(overlapAttribute);
     for (const property of [
-      overlapVariable, "--roche-composer-fade-start", "--roche-composer-fade-mid",
+      "--roche-composer-fade-start", "--roche-composer-fade-mid",
       "--roche-composer-fade-end", "--roche-composer-scroll-padding",
     ]) scroll.style.removeProperty(property);
   }
 
-  function fitComposerFade(scroll, input) {
-    if (!scroll || !input?.hasAttribute(controlGlass)) {
-      if (scroll?.hasAttribute(fadeAttribute)) clearComposerFade(scroll);
-      return;
+  function composerScrollLane(scroll, footer, room) {
+    // The scrolling element and footer can be wrapped in separate containers.
+    for (let lane = scroll; lane && lane !== room; lane = lane.parentElement) {
+      const parent = lane.parentElement;
+      if (!parent || parent === footer || !parent.contains(footer)) continue;
+      const parentStyle = getComputedStyle(parent);
+      if (!parentStyle.display.endsWith("flex") || parentStyle.flexDirection !== "column" ||
+          Number(getComputedStyle(lane).flexGrow) <= 0) return null;
+      let footerBranch = footer;
+      while (footerBranch.parentElement !== parent) footerBranch = footerBranch.parentElement;
+      if (footerBranch === lane || ["absolute", "fixed"].includes(getComputedStyle(footerBranch).position)) return null;
+      return { lane, footerBranch, gap: parseFloat(parentStyle.rowGap) || 0 };
     }
-    const field = input.getBoundingClientRect();
-    let scrollBox = scroll.getBoundingClientRect();
-    if (!field.height || !scrollBox.height) {
-      clearComposerFade(scroll);
-      return;
-    }
+    return null;
+  }
 
-    // Extend a normal-flow scroll area behind its composer so that its own
-    // clipping edge does not cut off the message while the mask is fading it.
+  function fitComposerFade(scroll, input, room, layout) {
+    const field = input?.hasAttribute(controlGlass) ? input.getBoundingClientRect() : null;
+    let scrollBox = scroll?.getBoundingClientRect();
+    if (!field?.height || !scrollBox?.height) {
+      clearComposerFade(scroll, layout);
+      return;
+    }
+    const fadeStart = field.top + field.height * .08;
+    const fadeEnd = field.top + field.height * .88;
     const footer = input.closest(".legacy-bottom-bar");
-    const adjacent = footer && scroll.nextElementSibling === footer;
-    const column = adjacent ? getComputedStyle(scroll.parentElement) : null;
-    if (column?.flexDirection === "column" && Number(getComputedStyle(scroll).flexGrow) > 0 &&
-        !["absolute", "fixed"].includes(getComputedStyle(footer).position)) {
-      const gap = parseFloat(column.rowGap) || 0;
-      const overlap = Math.max(0, Math.ceil(field.bottom - footer.getBoundingClientRect().top + gap));
-      putStyle(scroll, overlapVariable, overlap + "px");
-      if (!scroll.hasAttribute(overlapAttribute)) scroll.setAttribute(overlapAttribute, "");
+    const flow = footer && (layout.lane || scrollBox.bottom < fadeEnd)
+      ? composerScrollLane(scroll, footer, room)
+      : null;
+
+    if (layout.lane && layout.lane !== flow?.lane) {
+      clearComposerOverlap(layout);
       scrollBox = scroll.getBoundingClientRect();
-    } else if (scroll.hasAttribute(overlapAttribute)) {
-      scroll.removeAttribute(overlapAttribute);
-      scroll.style.removeProperty(overlapVariable);
+    }
+    if (flow && (layout.lane || scrollBox.bottom < fadeEnd)) {
+      const overlap = Math.max(0, Math.ceil(fadeEnd - flow.footerBranch.getBoundingClientRect().top + flow.gap));
+      putStyle(flow.lane, overlapVariable, overlap + "px");
+      if (!flow.lane.hasAttribute(overlapAttribute)) flow.lane.setAttribute(overlapAttribute, "");
+      layout.lane = flow.lane;
       scrollBox = scroll.getBoundingClientRect();
     }
 
-    const end = Math.min(field.top + field.height * .82, scrollBox.bottom);
-    const start = Math.min(field.top - 6, end - 14);
-    const middle = start + (end - start) * .53;
-    if (start <= scrollBox.top) {
-      clearComposerFade(scroll);
+    // Never pull the fade upward to fit an early clipping boundary.
+    const start = Math.round(fadeStart - scrollBox.top);
+    const end = Math.round(fadeEnd - scrollBox.top);
+    if (start <= 0 || end <= start) {
+      clearComposerFade(scroll, layout);
       return;
     }
-    putStyle(scroll, "--roche-composer-fade-start", Math.round(start - scrollBox.top) + "px");
-    putStyle(scroll, "--roche-composer-fade-mid", Math.round(middle - scrollBox.top) + "px");
-    putStyle(scroll, "--roche-composer-fade-end", Math.round(end - scrollBox.top) + "px");
-    putStyle(scroll, "--roche-composer-scroll-padding", Math.max(24, Math.ceil(scrollBox.bottom - field.top + 14)) + "px");
+    putStyle(scroll, "--roche-composer-fade-start", start + "px");
+    putStyle(scroll, "--roche-composer-fade-mid", Math.round(start + (end - start) * .53) + "px");
+    putStyle(scroll, "--roche-composer-fade-end", end + "px");
+    putStyle(scroll, "--roche-composer-scroll-padding", Math.max(24, Math.ceil(scrollBox.bottom - field.top + 8)) + "px");
     if (!scroll.hasAttribute(fadeAttribute)) scroll.setAttribute(fadeAttribute, "");
   }
 
@@ -681,6 +699,7 @@
     const observed = new Set();
     let controls = new Set();
     let inputField = null;
+    const composerLayout = { lane: null };
     let frame = null;
     let mode = "";
     let paused = false;
@@ -716,7 +735,7 @@
       const tone = state.texture.light ? "light" : "dark";
       if (controls.size) {
         paintControls(controls, state.texture, wall, tone);
-        fitComposerFade(scroll, inputField);
+        fitComposerFade(scroll, inputField, room, composerLayout);
         if (room.getAttribute(edgeGlass) !== tone) room.setAttribute(edgeGlass, tone);
       }
       for (const text of visible) {
@@ -777,7 +796,7 @@
       }
       controls = currentControls;
       inputField = [...controls].find(control => control.matches(".chat-input-field"));
-      if (!inputField && scroll?.hasAttribute(fadeAttribute)) clearComposerFade(scroll);
+      if (!inputField && scroll?.hasAttribute(fadeAttribute)) clearComposerFade(scroll, composerLayout);
       if (!controls.size) room.removeAttribute(edgeGlass);
       const all = new Set(room.querySelectorAll(originalReceived));
       const bounds = (scroll || room).getBoundingClientRect();
@@ -828,7 +847,7 @@
         window.removeEventListener("resize", schedule);
         for (const decor of decorations.values()) removeGlass(decor);
         for (const control of controls) clearControl(control);
-        clearComposerFade(scroll);
+        clearComposerFade(scroll, composerLayout);
         room.removeAttribute(edgeGlass);
         room.removeAttribute(glassRoom);
         room.style.removeProperty(textureVariable);
