@@ -1,10 +1,10 @@
 {
   "id": "roche-char-wallpaper-palette",
   "name": "Char 气泡随壁纸取色",
-  "version": "1.4.5",
-  "description": "聊天记录跟随原生触摸滚动，保留壁纸透色、细边和输入框渐隐。",
+  "version": "1.4.6",
+  "description": "长按与惯性滑动期间推迟后台全量扫描，保留气泡局部透色、细边和原生滚动。",
   "author": "ChatGPT",
-  "entry": "https://raw.githubusercontent.com/nellie01/refimg.js/main/roche-char-wallpaper/char-wallpaper-v1.4.5.js",
+  "entry": "https://raw.githubusercontent.com/nellie01/refimg.js/main/roche-char-wallpaper/char-wallpaper-v1.4.6.js",
   "hash": "",
   "permissions": [
     "ui"

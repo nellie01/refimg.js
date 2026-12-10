@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.4.5";
+  const version = "1.4.6";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -1158,6 +1158,56 @@
     };
   }
 
+  function deferRefreshDuringChatScroll(refresh) {
+    const listSelector = roomSelector + " .chat-scroll-area";
+    const settleTime = 160;
+    const touches = new Set();
+    let resumeAt = 0;
+
+    function reset() {
+      touches.clear();
+      resumeAt = 0;
+    }
+
+    function markMovement() {
+      resumeAt = performance.now() + settleTime;
+    }
+
+    const listeners = {
+      touchstart(event) {
+        if (!event.target.closest?.(listSelector)) return;
+        for (const touch of event.changedTouches) touches.add(touch.identifier);
+      },
+      touchend(event) {
+        for (const touch of event.changedTouches) {
+          if (touches.delete(touch.identifier)) markMovement();
+        }
+      },
+      scroll(event) {
+        if (event.target.matches?.(listSelector)) markMovement();
+      },
+    };
+    listeners.touchcancel = listeners.touchend;
+
+    // These observers only postpone background work. Scrolling stays native.
+    for (const [type, listener] of Object.entries(listeners)) {
+      document.addEventListener(type, listener, { capture: true, passive: true });
+    }
+    document.addEventListener("visibilitychange", reset);
+
+    return {
+      poll() {
+        if (!touches.size && performance.now() >= resumeAt) refresh();
+      },
+      dispose() {
+        for (const [type, listener] of Object.entries(listeners)) {
+          document.removeEventListener(type, listener, true);
+        }
+        document.removeEventListener("visibilitychange", reset);
+      },
+    };
+  }
+
   function startPlugin() {
     window[runtimeKey]?.dispose();
     document.getElementById(pluginId)?.remove();
@@ -1252,7 +1302,8 @@
       }
     }
 
-    const refreshTimer = window.setInterval(refresh, 750);
+    const backgroundRefresh = deferRefreshDuringChatScroll(refresh);
+    const refreshTimer = window.setInterval(backgroundRefresh.poll, 750);
     document.addEventListener("visibilitychange", refresh);
     const roomObserver = typeof MutationObserver === "function" ? new MutationObserver(records => {
       const selector = roomSelector + ", .chat-scroll-area";
@@ -1275,6 +1326,7 @@
       setEnabled,
       dispose() {
         window.clearInterval(refreshTimer);
+        backgroundRefresh.dispose();
         document.removeEventListener("visibilitychange", refresh);
         roomObserver?.disconnect();
         for (const room of activeRooms.keys()) clearRoom(room);
