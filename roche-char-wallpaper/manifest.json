@@ -1,10 +1,10 @@
 {
   "id": "roche-char-wallpaper-palette",
   "name": "Char 气泡随壁纸取色",
-  "version": "1.3.2",
-  "description": "底栏去掉叠加的雾层，输入区保留细边和淡淡的壁纸透色。",
+  "version": "1.3.3",
+  "description": "移除顶栏雾层，让底部消息在输入框后自然淡出，输入区随局部壁纸透色。",
   "author": "ChatGPT",
-  "entry": "https://raw.githubusercontent.com/nellie01/refimg.js/main/roche-char-wallpaper/char-wallpaper-v1.3.2.js",
+  "entry": "https://raw.githubusercontent.com/nellie01/refimg.js/main/roche-char-wallpaper/char-wallpaper-v1.3.3.js",
   "hash": "",
   "permissions": [
     "ui"
