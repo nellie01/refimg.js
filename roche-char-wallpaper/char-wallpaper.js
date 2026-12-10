@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.3.9";
+  const version = "1.4.1";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -239,6 +239,7 @@
     const palette = wallpaperPalette(imageData.data);
     const light = imageBrightness(imageData.data) >= 0.48;
     if (!palette || typeof ctx.putImageData !== "function") return { palette };
+    const wallpaperPixels = imageData.data.slice();
     blurWallpaper(imageData);
     ctx.putImageData(imageData, 0, 0);
     const textureUrl = canvas.toDataURL("image/png");
@@ -253,6 +254,8 @@
         sampleWidth: imageData.width,
         sampleHeight: imageData.height,
         pixels: imageData.data,
+        wallpaperPixels,
+        rimTextures: new Map(),
         opacityField: light ? null : darkOpacityField(imageData.data),
       },
     };
@@ -278,6 +281,8 @@
   const glassVisible = "data-roche-local-glass-visible";
   const glassTone = "data-roche-local-glass-tone";
   const glassOutline = "data-roche-local-glass-outline";
+  const glassRim = "data-roche-local-glass-rim";
+  const glassRimWidth = .85;
   const glassFill = "data-roche-local-glass-fill";
   const veilOpacity = "--roche-local-glass-dark-opacity";
   const voiceShape = "data-roche-local-glass-voice";
@@ -295,20 +300,19 @@
       z-index: -1;
       pointer-events: none;
       user-select: none;
-      --roche-local-glass-rim: rgba(82, 71, 57, .57);
-      filter: drop-shadow(.72px 0 0 var(--roche-local-glass-rim))
-        drop-shadow(-.72px 0 0 var(--roche-local-glass-rim))
-        drop-shadow(0 .72px 0 var(--roche-local-glass-rim))
-        drop-shadow(0 -.72px 0 var(--roche-local-glass-rim));
     }
-    [${glassTone}="dark"] [${glassOutline}] {
-      --roche-local-glass-rim: rgba(238, 247, 251, .65);
-    }
-    [${glassFill}] {
+    [${glassRim}], [${glassFill}] {
       position: absolute;
       inset: 0;
       display: block;
       pointer-events: none;
+    }
+    [${glassRim}] {
+      background-repeat: no-repeat;
+      transform-origin: center;
+    }
+    [${glassFill}] {
+      z-index: 1;
       --roche-local-glass-veil: rgba(236, 235, 229, .54);
       background-image: linear-gradient(var(--roche-local-glass-veil), var(--roche-local-glass-veil)), var(${textureVariable});
       background-repeat: no-repeat;
@@ -567,6 +571,55 @@
     return result;
   }
 
+  function rimAlpha(outside, inside, veil, opacity, maximumAlpha) {
+    const wallLight = luminance(outside.map(linearize));
+    const glassLight = blendedLuminance(veil, inside, opacity);
+    const contrast = (Math.max(wallLight, glassLight) + .05) /
+      (Math.min(wallLight, glassLight) + .05);
+    const fade = Math.max(0, Math.min(1, (contrast - 1.15) / .62));
+    return maximumAlpha * (1 - fade * fade * (3 - 2 * fade));
+  }
+
+  function rimTexture(texture, opacity) {
+    const { wallpaperPixels, pixels, rimTextures, sampleWidth, sampleHeight, light } = texture;
+    if (!wallpaperPixels) return "none";
+    const sampleOpacity = light ? .54 : Math.round(opacity * 25) / 25;
+    if (rimTextures.has(sampleOpacity)) return rimTextures.get(sampleOpacity);
+
+    const canvas = document.createElement("canvas");
+    canvas.width = sampleWidth;
+    canvas.height = sampleHeight;
+    const context = canvas.getContext("2d");
+    if (!context) return "none";
+    const rim = context.createImageData(sampleWidth, sampleHeight);
+    const veil = light ? [236, 235, 229] : [23, 29, 34];
+    const stroke = light ? [68, 76, 83] : [238, 247, 251];
+    const maximumAlpha = light ? .44 : .51;
+    for (let index = 0; index < wallpaperPixels.length; index += 4) {
+      if (wallpaperPixels[index + 3] < 250 || pixels[index + 3] < 250) continue;
+      const outside = [wallpaperPixels[index], wallpaperPixels[index + 1], wallpaperPixels[index + 2]];
+      const inside = [pixels[index], pixels[index + 1], pixels[index + 2]];
+      rim.data.set(stroke, index);
+      rim.data[index + 3] = 255 * rimAlpha(outside, inside, veil, sampleOpacity, maximumAlpha);
+    }
+
+    context.putImageData(rim, 0, 0);
+    const image = `url("${canvas.toDataURL("image/png")}")`;
+    rimTextures.set(sampleOpacity, image);
+    return image;
+  }
+
+  function paintRim(element, box, wall, texture, opacity) {
+    const scaleX = 1 + 2 * glassRimWidth / box.width;
+    const scaleY = 1 + 2 * glassRimWidth / box.height;
+    const left = (wall.left - box.left + glassRimWidth) / scaleX;
+    const top = (wall.top - box.top + glassRimWidth) / scaleY;
+    putStyle(element, "transform", `scale(${scaleX}, ${scaleY})`);
+    putStyle(element, "background-image", rimTexture(texture, opacity));
+    putStyle(element, "background-size", `${wall.width / scaleX}px ${wall.height / scaleY}px`);
+    putStyle(element, "background-position", `${left}px ${top}px`);
+  }
+
   function darkGlassOpacity(texture, wall, bubble) {
     const { sampleWidth, sampleHeight, opacityField } = texture;
     if (!opacityField || bubble.left < wall.left || bubble.top < wall.top ||
@@ -811,7 +864,9 @@
       "-webkit-mask-repeat", "-webkit-mask-origin", "-webkit-mask-clip", "-webkit-mask-composite",
       "border-radius",
     ]) {
-      putStyle(decor.fill, property, original.getPropertyValue(property));
+      const value = original.getPropertyValue(property);
+      putStyle(decor.rim, property, value);
+      putStyle(decor.fill, property, value);
     }
     return true;
   }
@@ -822,11 +877,14 @@
     const outline = document.createElement("span");
     outline.setAttribute("aria-hidden", "true");
     outline.setAttribute(glassOutline, "");
+    const rim = document.createElement("span");
+    rim.setAttribute(glassRim, "");
     const fill = document.createElement("span");
     fill.setAttribute(glassFill, "");
+    outline.append(rim);
     outline.append(fill);
     const kind = text.matches(voiceBubble) ? "voice" : text.matches(quotePreview) ? "quote" : "text";
-    const decor = { text, host, outline, fill, kind, position: "", size: "" };
+    const decor = { text, host, outline, rim, fill, kind, position: "", size: "" };
     if (kind === "voice") host.setAttribute(voiceShape, "");
     if (!mirrorGlassShape(decor, getComputedStyle(host, "::before"))) {
       if (kind === "voice") host.removeAttribute(voiceShape);
@@ -1007,10 +1065,9 @@
           decor.position = position;
           decor.size = size;
         }
-        if (tone === "dark") {
-          const opacity = darkGlassOpacity(state.texture, wall, box);
-          putStyle(decor.fill, veilOpacity, String(opacity));
-        }
+        const opacity = tone === "dark" ? darkGlassOpacity(state.texture, wall, box) : .54;
+        if (tone === "dark") putStyle(decor.fill, veilOpacity, String(opacity));
+        paintRim(decor.rim, box, wall, state.texture, opacity);
         if (!text.hasAttribute(glassVisible)) {
           text.setAttribute(glassVisible, "");
           text.setAttribute(glassTone, tone);
