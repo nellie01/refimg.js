@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.3.4";
+  const version = "1.3.5";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -364,6 +364,7 @@
       --roche-bottom-mask-stops: #000 var(--roche-composer-fade-start),
         rgba(0, 0, 0, .46) var(--roche-composer-fade-mid), transparent var(--roche-composer-fade-end);
       padding-bottom: var(--roche-composer-scroll-padding) !important;
+      scroll-padding-bottom: var(--roche-composer-scroll-padding) !important;
     }
     ${roomSelector} [data-roche-composer-overlap] {
       margin-bottom: calc(-1 * var(--roche-composer-overlap)) !important;
@@ -639,7 +640,8 @@
     putStyle(scroll, "--roche-composer-fade-start", start + "px");
     putStyle(scroll, "--roche-composer-fade-mid", Math.round(start + (end - start) * .53) + "px");
     putStyle(scroll, "--roche-composer-fade-end", end + "px");
-    putStyle(scroll, "--roche-composer-scroll-padding", Math.max(24, Math.ceil(scrollBox.bottom - field.top + 8)) + "px");
+    const bottomPadding = Math.max(34, Math.ceil(scrollBox.bottom - field.top + 18));
+    putStyle(scroll, "--roche-composer-scroll-padding", bottomPadding + "px");
     if (!scroll.hasAttribute(fadeAttribute)) scroll.setAttribute(fadeAttribute, "");
   }
 
