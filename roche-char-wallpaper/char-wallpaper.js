@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.3.1";
+  const version = "1.3.2";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -343,8 +343,15 @@
     ${controlScope}.chat-input-field:focus-within {
       border-color: rgba(105, 169, 249, .72) !important;
     }
-    ${roomSelector}[${edgeGlass}="dark"] .chat-header:has(.chat-header-title)::before,
-    ${roomSelector}[${edgeGlass}="dark"] .legacy-bottom-bar.chat-glass-surface::before {
+    ${controlScope}:is(.chat-input-plus, .chat-input-field) {
+      -webkit-backdrop-filter: blur(3px) !important;
+      backdrop-filter: blur(3px) !important;
+      box-shadow: inset 0 1px 0 var(--roche-control-highlight) !important;
+    }
+    ${roomSelector} .legacy-bottom-bar.chat-glass-surface:has(.chat-input-field[${controlGlass}])::before {
+      content: none !important;
+    }
+    ${roomSelector}[${edgeGlass}="dark"] .chat-header:has(.chat-header-title)::before {
       background: rgba(16, 24, 34, .09);
     }
   `;
@@ -513,13 +520,13 @@
     const rgb = wallPixel
       ? base.map((channel, i) => Math.round(channel * .72 + wallPixel[i] * .28))
       : base;
-    if (light) return `rgba(${rgb.join(", ")}, ${isInputField ? .46 : .54})`;
-    if (!wallPixel) return `rgba(${rgb.join(", ")}, ${isInputField ? .47 : .55})`;
+    if (light) return `rgba(${rgb.join(", ")}, ${isInputField ? .38 : .54})`;
+    if (!wallPixel) return `rgba(${rgb.join(", ")}, ${isInputField ? .39 : .55})`;
 
     // Keep the dark controls more transparent over dark wallpaper and shade
     // bright patches enough to read the white labels and glyphs.
     const step = isInputField ? 2 : 4;
-    let opacity = isInputField ? 22 : 30;
+    let opacity = isInputField ? 16 : 30;
     while (opacity < 82 && blendedLuminance(rgb, wallPixel, opacity / 100) > .17) opacity += step;
     return `rgba(${rgb.join(", ")}, ${(opacity / 100).toFixed(2)})`;
   }
