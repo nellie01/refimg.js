@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.3.8";
+  const version = "1.3.9";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -433,6 +433,20 @@
 
   const fullVoiceWave = roomSelector + " .chat-card--voice > div:first-child > div" +
     ":has(> :nth-child(5 of .chat-voice-wave):nth-last-child(1 of .chat-voice-wave))";
+  // Each row is one native bar. The six columns are its shapes from left to right.
+  const voiceWaveProfile = [
+    [3, 3, 7, 4, 20, 3],
+    [5, 2, 4, 3, 24, 5],
+    [13, 3, 3, 3, 12, 14],
+    [17, 6, 1, 4, 1, 5],
+    [8, 16, 3, 15, 2, 3],
+  ];
+  const voiceWaveBar = fullVoiceWave + " > .chat-voice-wave";
+  const voiceWaveProfileCss = voiceWaveProfile.map((heights, index) => `
+      ${fullVoiceWave} > :nth-child(${index + 1} of .chat-voice-wave) {
+        ${heights.map((height, column) => `--roche-wave-height-${column + 1}: ${height}px;`).join(" ")}
+      }
+  `).join("");
   const voiceWaveCss = `
     @supports (width: 1cqw) {
       ${fullVoiceWave} {
@@ -443,16 +457,52 @@
       ${fullVoiceWave}::after {
         content: none !important;
       }
-      ${fullVoiceWave} > .chat-voice-wave {
-        --roche-wave-bar-width: clamp(1px, 2cqw, 2.5px);
-        --roche-wave-bar-margin: max(0px, calc(2cqw - var(--roche-wave-bar-width) / 2));
+      ${voiceWaveBar} {
+        --roche-wave-group: calc(100cqw / 7);
+        --roche-wave-bar-width: clamp(1px, 1.3cqw, 2.5px);
+        --roche-wave-bar-margin: max(0px, calc(var(--roche-wave-group) / 10 - var(--roche-wave-bar-width) / 2));
+        position: relative;
+        overflow: visible;
         width: var(--roche-wave-bar-width) !important;
         flex: 0 0 var(--roche-wave-bar-width) !important;
         margin-inline: var(--roche-wave-bar-margin) !important;
-        /* Copies are painted by the native bars, inheriting their live height and transform. */
-        box-shadow: -40cqw 0 currentColor, -20cqw 0 currentColor,
-          20cqw 0 currentColor, 40cqw 0 currentColor !important;
       }
+      ${voiceWaveBar}::before,
+      ${voiceWaveBar}::after {
+        --roche-wave-shape: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 3 9' preserveAspectRatio='none'%3E%3Crect width='3' height='9' rx='1.5'/%3E%3C/svg%3E");
+        /* The percentage follows the native bar's live height inside this taller box. */
+        --roche-wave-motion: calc((100% - 28px) * .55);
+        --roche-wave-masks:
+          var(--roche-wave-shape) left center / var(--roche-wave-bar-width)
+            clamp(3px, calc(var(--roche-wave-motion) + var(--roche-wave-first)), 30px) no-repeat,
+          var(--roche-wave-shape) var(--roche-wave-group) center / var(--roche-wave-bar-width)
+            clamp(3px, calc(var(--roche-wave-motion) + var(--roche-wave-middle)), 30px) no-repeat,
+          var(--roche-wave-shape) right center / var(--roche-wave-bar-width)
+            clamp(3px, calc(var(--roche-wave-motion) + var(--roche-wave-last)), 30px) no-repeat;
+        content: "";
+        position: absolute;
+        top: 50%;
+        translate: 0 -50%;
+        width: calc(2 * var(--roche-wave-group) + var(--roche-wave-bar-width));
+        height: calc(100% + 28px);
+        background: currentColor;
+        pointer-events: none;
+        -webkit-mask: var(--roche-wave-masks);
+        mask: var(--roche-wave-masks);
+      }
+      ${voiceWaveBar}::before {
+        left: calc(-3 * var(--roche-wave-group));
+        --roche-wave-first: var(--roche-wave-height-1);
+        --roche-wave-middle: var(--roche-wave-height-2);
+        --roche-wave-last: var(--roche-wave-height-3);
+      }
+      ${voiceWaveBar}::after {
+        left: var(--roche-wave-group);
+        --roche-wave-first: var(--roche-wave-height-4);
+        --roche-wave-middle: var(--roche-wave-height-5);
+        --roche-wave-last: var(--roche-wave-height-6);
+      }
+      ${voiceWaveProfileCss}
     }
   `;
 
