@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.3.6";
+  const version = "1.3.7";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -101,6 +101,10 @@
   const originalReceived = ".chat-bubble--text.chat-bubble--received > .message-text";
   const translationSpan =
     ":has(> span:first-child > .translation-block):not(:has(strong,em,code,b,i,u,s,del,br)) > span:first-child";
+  const voiceBubble = ".chat-message--received .chat-card--voice:not(.chat-card--sent)";
+  const quotePreview = '.chat-bubble--text > div > [class*="border-l-[2px]"] > span:nth-child(2)';
+  const themedBubbles = [originalReceived, voiceBubble, quotePreview].join(", ");
+  const previewPalette = "data-roche-preview-palette";
   const chatScope = roomSelector + "[" + paletteAttribute + "] ";
   const css = [
     chatScope + originalReceived + " { color: var(" + foregroundVariable + ") !important; }",
@@ -111,6 +115,19 @@
     "  background: var(" + backgroundVariable + ") !important;",
     "}",
   ].join("\n");
+  const previewPaletteScope = roomSelector + "[" + previewPalette + "] ";
+  const previewPaletteCss = `
+    ${previewPaletteScope}${voiceBubble},
+    ${previewPaletteScope}${voiceBubble}::after,
+    ${previewPaletteScope}${quotePreview}::before {
+      background: var(${backgroundVariable}) !important;
+    }
+    ${previewPaletteScope}${quotePreview},
+    ${previewPaletteScope}${voiceBubble} > div:first-child > span,
+    ${previewPaletteScope}${voiceBubble} .voice-transcript-area {
+      color: var(${foregroundVariable}) !important;
+    }
+  `;
 
   function isWallpaperLayer(element) {
     return element.hasAttribute("data-wallpaper") ||
@@ -263,6 +280,10 @@
   const glassOutline = "data-roche-local-glass-outline";
   const glassFill = "data-roche-local-glass-fill";
   const veilOpacity = "--roche-local-glass-dark-opacity";
+  const voiceShape = "data-roche-local-glass-voice";
+  const voiceScope = glassScope + voiceBubble + "[" + glassVisible + "]";
+  const quoteScope = glassScope + quotePreview + "[" + glassVisible + "]";
+  const previewScope = `:is(${voiceScope}, ${quoteScope})`;
 
   const glassCss = `
     ${glassScope} [${glassHost}]::before {
@@ -297,6 +318,45 @@
     }
     ${glassScope}${originalReceived}[${glassVisible}][${glassTone}="light"] { color: #111114 !important; }
     ${glassScope}${originalReceived}[${glassVisible}][${glassTone}="dark"] { color: #fff !important; }
+    ${roomSelector} [${voiceShape}]::before {
+      content: "" !important;
+      display: block !important;
+      position: absolute;
+      inset: 0 0 calc(-1 * var(--im-tail-drop, 7px));
+      opacity: 0 !important;
+      pointer-events: none;
+      --im-joined-tail-mask: url("data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20viewBox%3D'0%200%201169%201073'%3E%3Cg%20transform%3D%22translate(1169%200)%20scale(-1%201)%22%3E%3Cpath%20fill%3D'black'%20fill-rule%3D'evenodd'%20d%3D'M0%200L0%20581L6%20581L7%20580L8%20581L20%20581L21%20580L36%20580L37%20581L54%20581L55%20582L75%20582L76%20583L80%20583L81%20584L94%20584L95%20585L105%20585L106%20586L109%20586L110%20587L116%20587L117%20588L124%20588L125%20589L128%20589L129%20590L135%20590L136%20591L141%20591L142%20592L144%20592L145%20593L149%20593L150%20594L155%20594L156%20595L159%20595L160%20596L163%20596L164%20597L167%20597L168%20598L170%20598L173%20600L175%20600L178%20602L180%20602L181%20603L183%20603L184%20604L189%20604L193%20608L195%20608L196%20609L198%20609L199%20610L201%20610L202%20611L204%20611L205%20612L210%20613L211%20614L214%20615L218%20618L221%20618L222%20619L227%20620L237%20626L240%20626L241%20627L244%20627L245%20628L248%20629L253%20633L254%20633L255%20634L260%20636L262%20638L269%20641L271%20643L272%20643L279%20647L281%20647L282%20648L283%20648L284%20649L291%20652L298%20658L301%20659L310%20666L311%20666L316%20669L318%20669L319%20670L322%20671L324%20673L325%20673L328%20676L328%20677L329%20677L332%20680L333%20680L340%20687L347%20690L353%20695L356%20696L358%20698L361%20699L363%20701L368%20703L370%20705L371%20705L373%20707L376%20708L379%20711L380%20711L382%20713L383%20713L385%20715L386%20715L388%20717L389%20717L391%20719L392%20719L394%20721L395%20721L402%20727L403%20727L405%20729L406%20729L410%20733L411%20733L417%20738L418%20738L421%20741L422%20741L427%20746L428%20746L432%20750L433%20750L439%20756L441%20756L442%20757L444%20757L445%20758L446%20758L450%20762L451%20762L455%20765L458%20766L462%20770L465%20771L471%20776L474%20777L477%20780L478%20780L480%20782L483%20783L485%20785L486%20785L488%20787L489%20787L492%20790L493%20790L495%20792L496%20792L500%20796L501%20796L503%20798L504%20798L506%20800L507%20800L510%20803L512%20803L513%20804L514%20804L520%20809L521%20809L526%20813L529%20814L531%20816L532%20816L534%20818L535%20818L537%20820L538%20820L540%20822L541%20822L543%20824L544%20824L546%20826L547%20826L551%20830L551%20832L553%20834L556%20835L558%20837L559%20837L561%20839L562%20839L564%20841L565%20841L573%20848L574%20848L577%20850L579%20850L580%20851L582%20851L583%20852L584%20852L587%20855L588%20855L594%20860L595%20860L596%20861L603%20864L605%20866L608%20867L613%20871L618%20873L621%20876L624%20877L626%20879L629%20880L631%20882L634%20883L636%20885L637%20885L639%20887L640%20887L642%20889L643%20889L646%20892L647%20892L653%20898L654%20898L660%20904L661%20904L667%20910L668%20910L672%20914L673%20914L674%20915L676%20915L679%20917L681%20917L682%20918L683%20918L684%20919L691%20922L693%20924L694%20924L698%20927L703%20929L705%20931L706%20931L707%20932L708%20932L709%20933L710%20933L711%20934L712%20934L713%20935L714%20935L715%20936L716%20936L717%20937L718%20937L719%20938L720%20938L721%20939L728%20942L733%20946L736%20947L738%20949L741%20950L743%20952L746%20953L748%20955L755%20958L757%20960L758%20960L762%20963L763%20963L764%20964L771%20967L773%20969L774%20969L775%20970L777%20970L779%20972L780%20972L784%20976L785%20976L788%20979L789%20979L794%20983L797%20984L799%20986L800%20986L801%20987L802%20987L813%20993L815%20993L824%20998L826%20998L827%20999L828%20999L839%201005L841%201005L844%201007L846%201007L847%201008L850%201008L853%201010L856%201010L859%201012L861%201012L865%201015L867%201015L874%201019L876%201019L879%201021L881%201021L890%201026L892%201026L893%201027L896%201028L900%201031L902%201031L903%201032L904%201032L907%201034L909%201034L914%201037L916%201037L917%201038L922%201039L926%201042L929%201042L930%201043L934%201043L935%201044L938%201044L940%201046L941%201046L943%201048L944%201048L947%201050L950%201050L953%201052L956%201052L957%201053L959%201053L960%201054L963%201054L964%201055L966%201055L967%201056L970%201056L971%201057L973%201057L974%201058L976%201058L977%201059L979%201059L980%201060L983%201060L984%201061L986%201061L987%201062L1002%201062L1003%201063L1006%201063L1007%201064L1009%201064L1010%201065L1014%201065L1015%201066L1017%201066L1018%201067L1028%201067L1029%201068L1031%201068L1036%201071L1056%201071L1057%201070L1061%201070L1062%201069L1064%201069L1065%201068L1066%201069L1067%201068L1071%201068L1072%201067L1077%201067L1078%201066L1082%201066L1085%201064L1087%201064L1091%201061L1093%201061L1094%201060L1095%201060L1099%201056L1099%201055L1108%201046L1109%201046L1110%201045L1110%201043L1111%201042L1111%201039L1114%201034L1114%201030L1115%201029L1115%201024L1116%201023L1116%201021L1117%201020L1117%201018L1118%201017L1118%20994L1117%20993L1117%20990L1116%20989L1116%20986L1115%20985L1115%20983L1114%20982L1114%20978L1113%20977L1113%20972L1112%20971L1112%20969L1111%20968L1111%20967L1109%20964L1109%20962L1106%20957L1106%20955L1104%20952L1104%20950L1103%20949L1103%20948L1102%20947L1099%20940L1097%20938L1097%20937L1096%20936L1096%20934L1093%20931L1093%20929L1092%20928L1092%20927L1086%20921L1085%20918L1083%20916L1083%20915L1082%20914L1080%20909L1078%20907L1078%20906L1074%20902L1074%20901L1072%20899L1072%20898L1069%20895L1069%20894L1066%20890L1066%20889L1063%20886L1063%20885L1060%20882L1060%20881L1056%20877L1056%20876L1054%20874L1054%20873L1051%20870L1050%20867L1044%20860L1044%20859L1042%20857L1042%20856L1040%20854L1040%20853L1038%20851L1038%20850L1036%20848L1036%20847L1031%20841L1031%20840L1028%20836L1027%20833L1023%20829L1023%20828L1022%20827L1021%20824L1019%20822L1017%20817L1013%20813L1013%20812L1010%20808L1008%20803L1006%20801L1006%20800L1004%20797L1003%20792L1000%20788L1000%20787L999%20786L999%20785L998%20784L998%20783L997%20782L997%20781L996%20780L993%20773L991%20771L991%20769L990%20768L990%20766L988%20763L988%20761L983%20752L983%20749L982%20748L982%20746L981%20745L981%20742L979%20740L979%20739L977%20736L976%20731L975%20730L973%20725L971%20723L971%20721L970%20720L970%20718L969%20717L969%20714L968%20713L968%20711L967%20710L967%20708L966%20707L966%20704L965%20703L965%20699L964%20698L964%20694L963%20693L963%20691L961%20688L961%20685L960%20684L960%20679L959%20678L959%20674L958%20673L958%20668L957%20667L957%20659L956%20658L956%20650L955%20649L955%20644L954%20643L954%20638L953%20637L953%20594L954%20593L954%20579L955%20578L955%20566L956%20565L956%20563L957%20562L957%20558L958%20557L958%20547L959%20546L959%20543L960%20542L960%20538L961%20537L961%20531L962%20530L962%20525L963%20524L963%20520L964%20519L965%20514L967%20511L967%20508L968%20507L968%20505L969%20504L970%20499L971%20498L971%20497L973%20494L973%20492L974%20491L974%20486L975%20485L975%20482L976%20481L977%20476L979%20474L979%20472L981%20469L982%20464L986%20457L986%20455L987%20454L989%20449L991%20447L993%20442L995%20440L996%20437L998%20435L998%20434L1000%20432L1000%20431L1003%20428L1003%20427L1008%20421L1010%20415L1012%20413L1012%20412L1014%20410L1014%20409L1016%20407L1016%20406L1033%20388L1033%20387L1034%20386L1035%20383L1037%20381L1037%20380L1042%20375L1042%20368L1045%20364L1045%20363L1050%20358L1050%20357L1054%20353L1055%20353L1058%20349L1059%20349L1060%20348L1060%20347L1065%20342L1065%20341L1067%20339L1068%20339L1074%20333L1075%20333L1077%20331L1078%20331L1083%20326L1083%20325L1088%20320L1089%20320L1091%20318L1091%20317L1093%20315L1094%20315L1099%20310L1100%20310L1109%20302L1110%20302L1112%20300L1119%20297L1124%20291L1125%20291L1126%20290L1129%20289L1131%20287L1136%20285L1138%20283L1139%20283L1143%20279L1144%20279L1147%20276L1148%20276L1159%20270L1161%20270L1162%20269L1164%20269L1165%20268L1168%20267L1168%200Z'%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E");
+      --im-joined-shape: linear-gradient(#000 0 0) center top / calc(100% - 2 * var(--im-bubble-radius)) calc(100% - var(--im-tail-drop)) no-repeat,
+    linear-gradient(#000 0 0) left var(--im-bubble-radius) / 100% calc(100% - var(--im-tail-drop) - 2 * var(--im-bubble-radius)) no-repeat,
+    radial-gradient(circle closest-side, #000 99%, transparent 100%) left top / calc(2 * var(--im-bubble-radius)) calc(2 * var(--im-bubble-radius)) no-repeat,
+    radial-gradient(circle closest-side, #000 99%, transparent 100%) right top / calc(2 * var(--im-bubble-radius)) calc(2 * var(--im-bubble-radius)) no-repeat,
+    radial-gradient(circle closest-side, #000 99%, transparent 100%) left bottom var(--im-tail-drop) / calc(2 * var(--im-bubble-radius)) calc(2 * var(--im-bubble-radius)) no-repeat,
+    radial-gradient(circle closest-side, #000 99%, transparent 100%) right bottom var(--im-tail-drop) / calc(2 * var(--im-bubble-radius)) calc(2 * var(--im-bubble-radius)) no-repeat,
+    var(--im-joined-tail-mask) left var(--im-tail-inset) bottom / calc(var(--im-tail-width) * var(--im-joined-tail-visible, 1)) var(--im-tail-height) no-repeat;
+      -webkit-mask: var(--im-joined-shape);
+      mask: var(--im-joined-shape);
+      -webkit-mask-composite: source-over;
+      mask-composite: add;
+    }
+    ${voiceScope} {
+      background: transparent !important;
+    }
+    ${voiceScope}::after {
+      opacity: 0 !important;
+    }
+    ${previewScope} { --roche-preview-text: #111114; }
+    ${previewScope}[${glassTone}="dark"] { --roche-preview-text: #fff; }
+    ${quoteScope},
+    ${voiceScope} > div:first-child > span,
+    ${voiceScope} .voice-transcript-area {
+      color: var(--roche-preview-text) !important;
+    }
+    ${voiceScope}[${glassTone}="dark"] {
+      color: #b3dbff !important;
+    }
+    ${voiceScope}[${glassTone}="dark"] .voice-transcript-area {
+      border-top-color: rgba(238, 247, 251, .3) !important;
+    }
   `;
 
   const glassControls = [
@@ -648,6 +708,7 @@
   function removeGlass(decor) {
     decor.text.removeAttribute(glassVisible);
     decor.text.removeAttribute(glassTone);
+    if (decor.kind === "voice") decor.host.removeAttribute(voiceShape);
     decor.host.removeAttribute(glassHost);
     decor.outline.remove();
   }
@@ -655,7 +716,7 @@
   const translatedText = translationSpan.slice(0, translationSpan.lastIndexOf(" > span:first-child"));
 
   function getGlassHost(text) {
-    return text.matches(translatedText) ? text.firstElementChild : text;
+    return text.matches(originalReceived) && text.matches(translatedText) ? text.firstElementChild : text;
   }
 
   function putStyle(element, name, value) {
@@ -665,7 +726,7 @@
   function mirrorGlassShape(decor, original) {
     const mask = original.maskImage || original.webkitMaskImage;
     if (original.content === "none" || !mask || mask === "none" ||
-        !original.getPropertyValue("--im-joined-shape").trim()) return false;
+        !original.getPropertyValue(decor.kind === "quote" ? "--im-quote-shape" : "--im-joined-shape").trim()) return false;
     for (const property of ["top", "right", "bottom", "left", "grid-area"]) {
       putStyle(decor.outline, property, original.getPropertyValue(property));
     }
@@ -689,8 +750,13 @@
     const fill = document.createElement("span");
     fill.setAttribute(glassFill, "");
     outline.append(fill);
-    const decor = { text, host, outline, fill, position: "", size: "" };
-    if (!mirrorGlassShape(decor, getComputedStyle(host, "::before"))) return null;
+    const kind = text.matches(voiceBubble) ? "voice" : text.matches(quotePreview) ? "quote" : "text";
+    const decor = { text, host, outline, fill, kind, position: "", size: "" };
+    if (kind === "voice") host.setAttribute(voiceShape, "");
+    if (!mirrorGlassShape(decor, getComputedStyle(host, "::before"))) {
+      if (kind === "voice") host.removeAttribute(voiceShape);
+      return null;
+    }
     host.append(outline);
     return decor;
   }
@@ -904,7 +970,7 @@
       inputField = [...controls].find(control => control.matches(".chat-input-field"));
       if (!inputField && scroll?.hasAttribute(fadeAttribute)) clearComposerFade(scroll, composerLayout);
       if (!controls.size) room.removeAttribute(edgeGlass);
-      const all = new Set(room.querySelectorAll(originalReceived));
+      const all = new Set(room.querySelectorAll(themed ? themedBubbles : originalReceived));
       const bounds = (scroll || room).getBoundingClientRect();
       for (const [text, decor] of decorations) {
         if (all.has(text) && getGlassHost(text) === decor.host &&
@@ -965,6 +1031,7 @@
 
   function clearPalette(room) {
     room.removeAttribute(paletteAttribute);
+    room.removeAttribute(previewPalette);
     room.style.removeProperty(backgroundVariable);
     room.style.removeProperty(foregroundVariable);
   }
@@ -974,6 +1041,7 @@
     room.style.setProperty(backgroundVariable, palette.background);
     room.style.setProperty(foregroundVariable, palette.foreground);
     room.setAttribute(paletteAttribute, "");
+    if (getComputedStyle(room).getPropertyValue("--im-glass").trim()) room.setAttribute(previewPalette, "");
   }
 
   function cacheWallpaper() {
@@ -1004,7 +1072,7 @@
     document.getElementById(pluginId)?.remove();
     const sheet = document.createElement("style");
     sheet.id = pluginId;
-    sheet.textContent = css + glassCss + chromeCss;
+    sheet.textContent = css + previewPaletteCss + glassCss + chromeCss;
     document.head.append(sheet);
 
     const activeRooms = new Map();
