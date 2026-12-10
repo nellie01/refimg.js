@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.4.4";
+  const version = "1.4.5";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -926,110 +926,6 @@
     return decor;
   }
 
-  function preserveManualScroll(scroll, room) {
-    if (!scroll) return null;
-    const maxNearBottom = 96;
-    const minManualDistance = 5;
-    const releaseWindow = 750;
-    let gesture = null;
-    let released = null;
-
-    function clear() {
-      gesture = null;
-      released = null;
-    }
-
-    function scrollOffset() {
-      return Math.max(0, Math.min(scroll.scrollTop, scroll.scrollHeight - scroll.clientHeight));
-    }
-
-    function onTouchStart(event) {
-      clear();
-      if (event.touches.length !== 1 || !scroll.hasAttribute(fadeAttribute)) return;
-      const top = scrollOffset();
-      const maximum = scroll.scrollHeight - scroll.clientHeight;
-      if (maximum <= 0 || maximum - top > maxNearBottom) return;
-      gesture = { y: event.touches[0].clientY, startTop: top, top, away: false };
-    }
-
-    function onTouchMove(event) {
-      if (!gesture) return;
-      if (event.touches.length !== 1) {
-        clear();
-        return;
-      }
-      const y = event.touches[0].clientY;
-      const movement = y - gesture.y;
-      if (Math.abs(movement) < 2) return;
-      gesture.y = y;
-      gesture.away = movement > 0;
-      const top = scrollOffset();
-      gesture.top = gesture.away ? Math.min(gesture.top, top) : top;
-    }
-
-    function onScroll() {
-      if (!gesture?.away && !released) return;
-      const top = scrollOffset();
-      if (gesture?.away) gesture.top = Math.min(gesture.top, top);
-      if (!released) return;
-      if (Date.now() > released.until || scroll.clientHeight !== released.height ||
-          scroll.scrollHeight !== released.contentHeight) {
-        released = null;
-        return;
-      }
-      // Let inertia carry the list farther up. Correct only movement toward
-      // the composer after a real move away from the bottom.
-      if (top < released.top) {
-        released.top = top;
-        return;
-      }
-      if (released.startTop - released.top < minManualDistance || top - released.top < 2) return;
-      const desiredTop = released.top;
-      if (--released.corrections === 0) released = null;
-      scroll.scrollTo({ top: desiredTop, behavior: "instant" });
-    }
-
-    function onTouchEnd() {
-      if (!gesture?.away) {
-        clear();
-        return;
-      }
-      released = {
-        startTop: gesture.startTop,
-        top: Math.min(gesture.top, scrollOffset()),
-        until: Date.now() + releaseWindow,
-        height: scroll.clientHeight,
-        contentHeight: scroll.scrollHeight,
-        corrections: 4,
-      };
-      gesture = null;
-      onScroll();
-    }
-
-    const listeners = {
-      touchstart: onTouchStart,
-      touchmove: onTouchMove,
-      touchend: onTouchEnd,
-      touchcancel: clear,
-      scroll: onScroll,
-      wheel: clear,
-    };
-    for (const [event, listener] of Object.entries(listeners)) {
-      scroll.addEventListener(event, listener, { passive: true });
-    }
-    room.addEventListener("pointerdown", clear, { capture: true, passive: true });
-    room.addEventListener("focusin", clear);
-    return {
-      clear,
-      dispose() {
-        clear();
-        for (const [event, listener] of Object.entries(listeners)) scroll.removeEventListener(event, listener);
-        room.removeEventListener("pointerdown", clear, true);
-        room.removeEventListener("focusin", clear);
-      },
-    };
-  }
-
   function createGlassController(room, state) {
     const decorations = new Map();
     const visible = new Set();
@@ -1044,7 +940,6 @@
     let paused = false;
     const fallbackAfter = Date.now() + 500;
     const scroll = room.querySelector(".chat-scroll-area");
-    const manualScroll = preserveManualScroll(scroll, room);
 
     function setMode(next) {
       if (mode === next) return;
@@ -1206,7 +1101,6 @@
       sync,
       pause() {
         paused = true;
-        manualScroll?.clear();
         if (frame !== null) window.cancelAnimationFrame(frame);
         frame = null;
       },
@@ -1214,7 +1108,6 @@
         if (frame !== null) window.cancelAnimationFrame(frame);
         observer?.disconnect();
         layoutObserver?.disconnect();
-        manualScroll?.dispose();
         room.removeEventListener("scroll", schedule, true);
         window.removeEventListener("resize", scheduleLayout);
         for (const decor of decorations.values()) removeGlass(decor);
