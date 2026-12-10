@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.2.4";
+  const version = "1.3.0";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -185,6 +185,8 @@
     return solid ? { kind: "color", value: solid } : null;
   }
 
+  const initialPalette = { background: "rgba(236, 235, 229, .59)", foreground: "#111114" };
+
   async function sampleWallpaper(source) {
     const canvas = document.createElement("canvas");
     if (source.kind === "color") {
@@ -233,6 +235,7 @@
         height: image.naturalHeight,
         sampleWidth: imageData.width,
         sampleHeight: imageData.height,
+        pixels: imageData.data,
         opacityField: light ? null : darkOpacityField(imageData.data),
       },
     };
@@ -271,14 +274,14 @@
       z-index: -1;
       pointer-events: none;
       user-select: none;
-      --roche-local-glass-rim: rgba(89, 78, 61, .30);
-      filter: drop-shadow(.75px 0 0 var(--roche-local-glass-rim))
-        drop-shadow(-.75px 0 0 var(--roche-local-glass-rim))
-        drop-shadow(0 .75px 0 var(--roche-local-glass-rim))
-        drop-shadow(0 -.75px 0 var(--roche-local-glass-rim));
+      --roche-local-glass-rim: rgba(89, 78, 61, .46);
+      filter: drop-shadow(.55px 0 0 var(--roche-local-glass-rim))
+        drop-shadow(-.55px 0 0 var(--roche-local-glass-rim))
+        drop-shadow(0 .55px 0 var(--roche-local-glass-rim))
+        drop-shadow(0 -.55px 0 var(--roche-local-glass-rim));
     }
     [${glassTone}="dark"] [${glassOutline}] {
-      --roche-local-glass-rim: rgba(238, 247, 251, .29);
+      --roche-local-glass-rim: rgba(238, 247, 251, .53);
     }
     [${glassFill}] {
       position: absolute;
@@ -294,6 +297,56 @@
     }
     ${glassScope}${originalReceived}[${glassVisible}][${glassTone}="light"] { color: #111114 !important; }
     ${glassScope}${originalReceived}[${glassVisible}][${glassTone}="dark"] { color: #fff !important; }
+  `;
+
+  const glassControls = [
+    ".chat-header:has(.chat-header-title) .chat-header__inner",
+    ".chat-header .chat-header-title",
+    ".chat-header .chat-header-button--settings",
+    ".legacy-bottom-bar .chat-input-plus",
+    ".legacy-bottom-bar .chat-input-field",
+  ].join(", ");
+  const controlGlass = "data-roche-wallpaper-glass-control";
+  const edgeGlass = "data-roche-wallpaper-glass-edges";
+  const controlScope = roomSelector + " :is(" + glassControls + ")[" + controlGlass + "]";
+  const controlTint = "--roche-glass-control-tint";
+  const chromeCss = `
+    ${controlScope} {
+      --roche-control-text: #111114;
+      --roche-control-muted: #3c424c;
+      --roche-control-rim: rgba(88, 83, 74, .28);
+      --roche-control-highlight: rgba(255, 255, 255, .35);
+      color: var(--roche-control-text) !important;
+      background: var(${controlTint}) !important;
+      border-color: var(--roche-control-rim) !important;
+      box-shadow: inset 0 1px 0 var(--roche-control-highlight), 0 3px 14px rgba(25, 32, 43, .10) !important;
+    }
+    ${controlScope}[${controlGlass}="dark"] {
+      --roche-control-text: #fff;
+      --roche-control-muted: #f3f6fc;
+      --roche-control-rim: rgba(220, 237, 255, .41);
+      --roche-control-highlight: rgba(238, 246, 255, .19);
+    }
+    ${controlScope} .chat-header-button--back,
+    ${controlScope} .chat-input-textarea {
+      color: var(--roche-control-text) !important;
+    }
+    ${controlScope} .chat-input-heart,
+    ${controlScope}.chat-input-field::before {
+      color: var(--roche-control-muted) !important;
+    }
+    ${controlScope}.chat-header-title::after,
+    ${controlScope}.chat-input-plus::after {
+      background: currentColor !important;
+    }
+    ${controlScope}.chat-header-title::after { opacity: .68; }
+    ${controlScope}.chat-input-field:focus-within {
+      border-color: rgba(105, 169, 249, .72) !important;
+    }
+    ${roomSelector}[${edgeGlass}="dark"] .chat-header:has(.chat-header-title)::before,
+    ${roomSelector}[${edgeGlass}="dark"] .legacy-bottom-bar.chat-glass-surface::before {
+      background: rgba(16, 24, 34, .09);
+    }
   `;
 
   function blurWallpaper(imageData, radius = 2) {
@@ -332,7 +385,7 @@
   function darkOpacityForPixel(rgb) {
     const peak = Math.max(...rgb);
     const previous = peak <= 115 ? 46 : Math.max(46, Math.ceil(100 * (peak - 115) / (peak - 34)));
-    let low = Math.max(39, previous - 7);
+    let low = Math.max(35, previous - 11);
     let high = previous;
     const veil = [23, 29, 34];
     const luminanceLimit = 1.05 / 4.6 - .05;
@@ -368,7 +421,7 @@
     const y0 = Math.max(0, Math.floor((bubble.top - wall.top) * sy) - 1);
     const x1 = Math.min(sampleWidth - 1, Math.ceil((bubble.right - wall.left) * sx));
     const y1 = Math.min(sampleHeight - 1, Math.ceil((bubble.bottom - wall.top) * sy));
-    let required = 39;
+    let required = 35;
     for (let y = y0; y <= y1; y++) {
       const row = y * sampleWidth;
       for (let x = x0; x <= x1; x++) required = Math.max(required, opacityField[row + x]);
@@ -444,6 +497,48 @@
     };
   }
 
+  function wallpaperPixel(texture, wall, x, y) {
+    const { sampleWidth, sampleHeight, pixels } = texture;
+    const column = Math.floor((x - wall.left) * sampleWidth / wall.width);
+    const row = Math.floor((y - wall.top) * sampleHeight / wall.height);
+    if (!pixels || column < 0 || row < 0 || column >= sampleWidth || row >= sampleHeight) return null;
+    const offset = (row * sampleWidth + column) * 4;
+    return pixels[offset + 3] >= 250 ? Array.from(pixels.subarray(offset, offset + 3)) : null;
+  }
+
+  function controlTintAt(texture, wall, box, fraction) {
+    const light = texture.light;
+    const base = light ? [244, 242, 235] : [22, 32, 45];
+    const wallPixel = wallpaperPixel(texture, wall, box.left + box.width * fraction, box.top + box.height / 2);
+    const rgb = wallPixel
+      ? base.map((channel, i) => Math.round(channel * .72 + wallPixel[i] * .28))
+      : base;
+    if (light) return `rgba(${rgb.join(", ")}, .54)`;
+    if (!wallPixel) return `rgba(${rgb.join(", ")}, .55)`;
+
+    // Keep the dark controls more transparent over dark wallpaper and shade
+    // bright patches enough to read the white labels and glyphs.
+    let opacity = .30;
+    while (opacity < .79 && blendedLuminance(rgb, wallPixel, opacity) > .17) opacity += .04;
+    return `rgba(${rgb.join(", ")}, ${opacity.toFixed(2)})`;
+  }
+
+  function clearControl(control) {
+    control.removeAttribute(controlGlass);
+    control.style.removeProperty(controlTint);
+  }
+
+  function paintControls(controls, texture, wall, tone) {
+    for (const control of controls) {
+      const box = control.getBoundingClientRect();
+      if (!box.width || !box.height) continue;
+      const fractions = box.width > 110 ? [.05, .25, .5, .75, .95] : [.15, .85];
+      const stops = fractions.map(fraction => controlTintAt(texture, wall, box, fraction));
+      putStyle(control, controlTint, `linear-gradient(90deg, ${stops.join(", ")})`);
+      if (control.getAttribute(controlGlass) !== tone) control.setAttribute(controlGlass, tone);
+    }
+  }
+
   function removeGlass(decor) {
     decor.text.removeAttribute(glassVisible);
     decor.text.removeAttribute(glassTone);
@@ -498,6 +593,7 @@
     const decorations = new Map();
     const visible = new Set();
     const observed = new Set();
+    let controls = new Set();
     let frame = null;
     let mode = "";
     let paused = false;
@@ -531,6 +627,10 @@
       }
 
       const tone = state.texture.light ? "light" : "dark";
+      if (controls.size) {
+        paintControls(controls, state.texture, wall, tone);
+        if (room.getAttribute(edgeGlass) !== tone) room.setAttribute(edgeGlass, tone);
+      }
       for (const text of visible) {
         if (!text.isConnected) continue;
         let decor = decorations.get(text);
@@ -582,6 +682,13 @@
 
     function sync(immediate = false) {
       if (paused) return;
+      const themed = getComputedStyle(room).getPropertyValue("--im-glass").trim();
+      const currentControls = new Set(themed ? room.querySelectorAll(glassControls) : []);
+      for (const control of controls) {
+        if (!currentControls.has(control)) clearControl(control);
+      }
+      controls = currentControls;
+      if (!controls.size) room.removeAttribute(edgeGlass);
       const all = new Set(room.querySelectorAll(originalReceived));
       const bounds = (scroll || room).getBoundingClientRect();
       for (const [text, decor] of decorations) {
@@ -630,6 +737,8 @@
         room.removeEventListener("scroll", schedule, true);
         window.removeEventListener("resize", schedule);
         for (const decor of decorations.values()) removeGlass(decor);
+        for (const control of controls) clearControl(control);
+        room.removeAttribute(edgeGlass);
         room.removeAttribute(glassRoom);
         room.style.removeProperty(textureVariable);
       },
@@ -659,13 +768,16 @@
         return cached;
       }
 
-      const pending = sampleWallpaper(source).catch(() => null).then(result => {
-        if (!result?.palette && entries.get(key) === pending) entries.delete(key);
+      const entry = { result: null, pending: null };
+      entry.pending = sampleWallpaper(source).catch(() => null).then(result => {
+        entry.result = result;
+        entry.pending = null;
+        if (!result?.palette && entries.get(key) === entry) entries.delete(key);
         return result;
       });
-      entries.set(key, pending);
+      entries.set(key, entry);
       if (entries.size > 3) entries.delete(entries.keys().next().value);
-      return pending;
+      return entry;
     };
   }
 
@@ -674,7 +786,7 @@
     document.getElementById(pluginId)?.remove();
     const sheet = document.createElement("style");
     sheet.id = pluginId;
-    sheet.textContent = css + glassCss;
+    sheet.textContent = css + glassCss + chromeCss;
     document.head.append(sheet);
 
     const activeRooms = new Map();
@@ -694,14 +806,18 @@
       state.glass?.pause();
       activeRooms.set(room, state);
       status(state.status);
-      const result = await sample(source, key);
+      const entry = sample(source, key);
+      if (entry.pending && !state.glass && !room.hasAttribute(paletteAttribute) && source.kind === "image") {
+        applyPalette(room, initialPalette);
+      }
+      const result = entry.pending ? await entry.pending : entry.result;
 
       if (activeRooms.get(room) !== state || !room.isConnected) return;
       state.glass?.dispose();
       state.glass = null;
-      clearPalette(room);
       state.palette = result?.palette;
       if (!state.palette) {
+        clearPalette(room);
         state.status = "当前壁纸无法取色，已使用主题原色";
         status(state.status);
         return;
