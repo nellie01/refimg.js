@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.4.2";
+  const version = "1.4.3";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -282,7 +282,25 @@
   const glassTone = "data-roche-local-glass-tone";
   const glassOutline = "data-roche-local-glass-outline";
   const glassRim = "data-roche-local-glass-rim";
-  const glassRimWidth = .85;
+  const glassRimShape = "data-roche-local-glass-rim-shape";
+  const glassRimWidth = .72;
+  const diagonalRimOffset = glassRimWidth / Math.sqrt(2);
+  const rimOffsets = [
+    [glassRimWidth, 0], [-glassRimWidth, 0], [0, glassRimWidth], [0, -glassRimWidth],
+    [diagonalRimOffset, diagonalRimOffset], [-diagonalRimOffset, diagonalRimOffset],
+    [diagonalRimOffset, -diagonalRimOffset], [-diagonalRimOffset, -diagonalRimOffset],
+  ];
+  const glassShapeProperties = [
+    "mask-image", "mask-position", "mask-size", "mask-repeat", "mask-origin", "mask-clip",
+    "mask-composite", "-webkit-mask-image", "-webkit-mask-position", "-webkit-mask-size",
+    "-webkit-mask-repeat", "-webkit-mask-origin", "-webkit-mask-clip", "-webkit-mask-composite",
+    "border-radius",
+  ];
+  const rimShapeCss = glassShapeProperties.map(property => {
+    const maskProperty = property.replace(/^-webkit-/, "");
+    const alternate = property === maskProperty ? "-webkit-" + property : maskProperty;
+    return `${property}: var(--roche-glass-shape-${property}, var(--roche-glass-shape-${alternate}));`;
+  }).join("\n      ");
   const glassFill = "data-roche-local-glass-fill";
   const veilOpacity = "--roche-local-glass-dark-opacity";
   const voiceShape = "data-roche-local-glass-voice";
@@ -307,9 +325,23 @@
       display: block;
       pointer-events: none;
     }
+    [${glassRim}][hidden] { display: none; }
     [${glassRim}] {
-      background-repeat: no-repeat;
-      transform-origin: center;
+      inset: -${glassRimWidth}px;
+      --roche-rim-color: rgb(68, 76, 83);
+      --roche-rim-mask: var(--roche-rim-opacity-map, none)
+        var(--roche-rim-map-position, 0 0) / var(--roche-rim-map-size, auto) no-repeat;
+      -webkit-mask: var(--roche-rim-mask);
+      mask: var(--roche-rim-mask);
+    }
+    [${glassTone}="dark"] [${glassRim}] {
+      --roche-rim-color: rgb(231, 239, 247);
+    }
+    [${glassRimShape}] {
+      position: absolute;
+      inset: ${glassRimWidth}px;
+      background-color: var(--roche-rim-color);
+      ${rimShapeCss}
     }
     [${glassFill}] {
       z-index: 1;
@@ -593,13 +625,11 @@
     if (!context) return "none";
     const rim = context.createImageData(sampleWidth, sampleHeight);
     const veil = light ? [236, 235, 229] : [23, 29, 34];
-    const stroke = light ? [68, 76, 83] : [238, 247, 251];
-    const maximumAlpha = light ? .38 : .51;
+    const maximumAlpha = light ? .38 : .43;
     for (let index = 0; index < wallpaperPixels.length; index += 4) {
       if (wallpaperPixels[index + 3] < 250 || pixels[index + 3] < 250) continue;
       const outside = [wallpaperPixels[index], wallpaperPixels[index + 1], wallpaperPixels[index + 2]];
       const inside = [pixels[index], pixels[index + 1], pixels[index + 2]];
-      rim.data.set(stroke, index);
       rim.data[index + 3] = 255 * rimAlpha(outside, inside, veil, sampleOpacity, maximumAlpha);
     }
 
@@ -610,14 +640,13 @@
   }
 
   function paintRim(element, box, wall, texture, opacity) {
-    const scaleX = 1 + 2 * glassRimWidth / box.width;
-    const scaleY = 1 + 2 * glassRimWidth / box.height;
-    const left = (wall.left - box.left + glassRimWidth) / scaleX;
-    const top = (wall.top - box.top + glassRimWidth) / scaleY;
-    putStyle(element, "transform", `scale(${scaleX}, ${scaleY})`);
-    putStyle(element, "background-image", rimTexture(texture, opacity));
-    putStyle(element, "background-size", `${wall.width / scaleX}px ${wall.height / scaleY}px`);
-    putStyle(element, "background-position", `${left}px ${top}px`);
+    const left = wall.left - box.left + glassRimWidth;
+    const top = wall.top - box.top + glassRimWidth;
+    const textureMask = rimTexture(texture, opacity);
+    element.hidden = textureMask === "none";
+    putStyle(element, "--roche-rim-opacity-map", textureMask);
+    putStyle(element, "--roche-rim-map-size", `${wall.width}px ${wall.height}px`);
+    putStyle(element, "--roche-rim-map-position", `${left}px ${top}px`);
   }
 
   function darkGlassOpacity(texture, wall, bubble) {
@@ -852,20 +881,15 @@
   }
 
   function mirrorGlassShape(decor, original) {
-    const mask = original.maskImage || original.webkitMaskImage;
+    const mask = original.maskImage && original.maskImage !== "none" ? original.maskImage : original.webkitMaskImage;
     if (original.content === "none" || !mask || mask === "none" ||
         !original.getPropertyValue(decor.kind === "quote" ? "--im-quote-shape" : "--im-joined-shape").trim()) return false;
     for (const property of ["top", "right", "bottom", "left", "grid-area"]) {
       putStyle(decor.outline, property, original.getPropertyValue(property));
     }
-    for (const property of [
-      "mask-image", "mask-position", "mask-size", "mask-repeat", "mask-origin", "mask-clip",
-      "mask-composite", "-webkit-mask-image", "-webkit-mask-position", "-webkit-mask-size",
-      "-webkit-mask-repeat", "-webkit-mask-origin", "-webkit-mask-clip", "-webkit-mask-composite",
-      "border-radius",
-    ]) {
+    for (const property of glassShapeProperties) {
       const value = original.getPropertyValue(property);
-      putStyle(decor.rim, property, value);
+      putStyle(decor.outline, "--roche-glass-shape-" + property, value);
       putStyle(decor.fill, property, value);
     }
     return true;
@@ -879,6 +903,14 @@
     outline.setAttribute(glassOutline, "");
     const rim = document.createElement("span");
     rim.setAttribute(glassRim, "");
+    // Grow the joined shape by equal offsets, keeping the curves and tail at their
+    // original size. Apply the wallpaper opacity once to the union of the copies.
+    for (const [x, y] of rimOffsets) {
+      const shape = document.createElement("span");
+      shape.setAttribute(glassRimShape, "");
+      shape.style.transform = `translate(${x}px, ${y}px)`;
+      rim.append(shape);
+    }
     const fill = document.createElement("span");
     fill.setAttribute(glassFill, "");
     outline.append(rim);
