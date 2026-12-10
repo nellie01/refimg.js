@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.4.3";
+  const version = "1.4.4";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -968,6 +968,7 @@
     }
 
     function onScroll() {
+      if (!gesture?.away && !released) return;
       const top = scrollOffset();
       if (gesture?.away) gesture.top = Math.min(gesture.top, top);
       if (!released) return;
@@ -1035,6 +1036,8 @@
     const observed = new Set();
     let controls = new Set();
     let inputField = null;
+    let controlsDirty = true;
+    let previousWall = null;
     const composerLayout = { lane: null };
     let frame = null;
     let mode = "";
@@ -1070,11 +1073,17 @@
       }
 
       const tone = state.texture.light ? "light" : "dark";
-      if (controls.size) {
+      const wallMoved = !previousWall ||
+        previousWall.left !== wall.left || previousWall.top !== wall.top ||
+        previousWall.width !== wall.width || previousWall.height !== wall.height;
+      previousWall = wall;
+      if (controls.size && (controlsDirty || wallMoved)) {
         paintControls(controls, state.texture, wall, tone);
-        fitComposerFade(scroll, inputField, room, composerLayout);
+        if (controlsDirty) fitComposerFade(scroll, inputField, room, composerLayout);
         if (room.getAttribute(edgeGlass) !== tone) room.setAttribute(edgeGlass, tone);
+        controlsDirty = false;
       }
+
       for (const text of visible) {
         if (!text.isConnected) continue;
         let decor = decorations.get(text);
@@ -1083,7 +1092,15 @@
           if (!decor) continue;
           decorations.set(text, decor);
         }
-        const box = decor.outline.getBoundingClientRect();
+      }
+
+      // Read all bubble rectangles before writing any of their paint styles.
+      const measurements = Array.from(decorations.values(), decor => ({
+        decor,
+        box: decor.outline.getBoundingClientRect(),
+      }));
+      for (const { decor, box } of measurements) {
+        const { text } = decor;
         if (!box.width || !box.height) {
           removeGlass(decor);
           decorations.delete(text);
@@ -1115,6 +1132,16 @@
       frame = window.requestAnimationFrame(render);
     }
 
+    function scheduleLayout() {
+      controlsDirty = true;
+      schedule();
+    }
+
+    const layoutObserver = typeof ResizeObserver === "function"
+      ? new ResizeObserver(scheduleLayout)
+      : null;
+    if (scroll) layoutObserver?.observe(scroll);
+
     const observer = typeof IntersectionObserver === "function" ? new IntersectionObserver(entries => {
       for (const { target, isIntersecting } of entries) {
         if (isIntersecting) visible.add(target);
@@ -1131,7 +1158,13 @@
         if (!currentControls.has(control)) clearControl(control);
       }
       controls = currentControls;
-      inputField = [...controls].find(control => control.matches(".chat-input-field"));
+      const nextInput = [...controls].find(control => control.matches(".chat-input-field"));
+      if (inputField !== nextInput) {
+        if (inputField) layoutObserver?.unobserve(inputField);
+        inputField = nextInput;
+        if (inputField) layoutObserver?.observe(inputField);
+      }
+      controlsDirty = true;
       if (!inputField && scroll?.hasAttribute(fadeAttribute)) clearComposerFade(scroll, composerLayout);
       if (!controls.size) room.removeAttribute(edgeGlass);
       const all = new Set(room.querySelectorAll(themed ? themedBubbles : originalReceived));
@@ -1168,7 +1201,7 @@
 
     room.style.setProperty(textureVariable, `url("${state.texture.url}")`);
     room.addEventListener("scroll", schedule, { passive: true, capture: true });
-    window.addEventListener("resize", schedule, { passive: true });
+    window.addEventListener("resize", scheduleLayout, { passive: true });
     return {
       sync,
       pause() {
@@ -1180,9 +1213,10 @@
       dispose() {
         if (frame !== null) window.cancelAnimationFrame(frame);
         observer?.disconnect();
+        layoutObserver?.disconnect();
         manualScroll?.dispose();
         room.removeEventListener("scroll", schedule, true);
-        window.removeEventListener("resize", schedule);
+        window.removeEventListener("resize", scheduleLayout);
         for (const decor of decorations.values()) removeGlass(decor);
         for (const control of controls) clearControl(control);
         clearComposerFade(scroll, composerLayout);
