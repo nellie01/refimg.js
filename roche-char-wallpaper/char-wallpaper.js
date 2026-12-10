@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.3.5";
+  const version = "1.3.6";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -185,7 +185,7 @@
     return solid ? { kind: "color", value: solid } : null;
   }
 
-  const initialPalette = { background: "rgba(236, 235, 229, .59)", foreground: "#111114" };
+  const initialPalette = { background: "rgba(236, 235, 229, .54)", foreground: "#111114" };
 
   async function sampleWallpaper(source) {
     const canvas = document.createElement("canvas");
@@ -274,21 +274,21 @@
       z-index: -1;
       pointer-events: none;
       user-select: none;
-      --roche-local-glass-rim: rgba(89, 78, 61, .46);
-      filter: drop-shadow(.55px 0 0 var(--roche-local-glass-rim))
-        drop-shadow(-.55px 0 0 var(--roche-local-glass-rim))
-        drop-shadow(0 .55px 0 var(--roche-local-glass-rim))
-        drop-shadow(0 -.55px 0 var(--roche-local-glass-rim));
+      --roche-local-glass-rim: rgba(82, 71, 57, .57);
+      filter: drop-shadow(.72px 0 0 var(--roche-local-glass-rim))
+        drop-shadow(-.72px 0 0 var(--roche-local-glass-rim))
+        drop-shadow(0 .72px 0 var(--roche-local-glass-rim))
+        drop-shadow(0 -.72px 0 var(--roche-local-glass-rim));
     }
     [${glassTone}="dark"] [${glassOutline}] {
-      --roche-local-glass-rim: rgba(238, 247, 251, .53);
+      --roche-local-glass-rim: rgba(238, 247, 251, .65);
     }
     [${glassFill}] {
       position: absolute;
       inset: 0;
       display: block;
       pointer-events: none;
-      --roche-local-glass-veil: rgba(236, 235, 229, .59);
+      --roche-local-glass-veil: rgba(236, 235, 229, .54);
       background-image: linear-gradient(var(--roche-local-glass-veil), var(--roche-local-glass-veil)), var(${textureVariable});
       background-repeat: no-repeat;
     }
@@ -407,7 +407,7 @@
   function darkOpacityForPixel(rgb) {
     const peak = Math.max(...rgb);
     const previous = peak <= 115 ? 46 : Math.max(46, Math.ceil(100 * (peak - 115) / (peak - 34)));
-    let low = Math.max(35, previous - 11);
+    let low = Math.max(31, previous - 15);
     let high = previous;
     const veil = [23, 29, 34];
     const luminanceLimit = 1.05 / 4.6 - .05;
@@ -443,7 +443,7 @@
     const y0 = Math.max(0, Math.floor((bubble.top - wall.top) * sy) - 1);
     const x1 = Math.min(sampleWidth - 1, Math.ceil((bubble.right - wall.left) * sx));
     const y1 = Math.min(sampleHeight - 1, Math.ceil((bubble.bottom - wall.top) * sy));
-    let required = 35;
+    let required = 31;
     for (let y = y0; y <= y1; y++) {
       const row = y * sampleWidth;
       for (let x = x0; x <= x1; x++) required = Math.max(required, opacityField[row + x]);
@@ -695,6 +695,109 @@
     return decor;
   }
 
+  function preserveManualScroll(scroll, room) {
+    if (!scroll) return null;
+    const maxNearBottom = 96;
+    const minManualDistance = 5;
+    const releaseWindow = 750;
+    let gesture = null;
+    let released = null;
+
+    function clear() {
+      gesture = null;
+      released = null;
+    }
+
+    function scrollOffset() {
+      return Math.max(0, Math.min(scroll.scrollTop, scroll.scrollHeight - scroll.clientHeight));
+    }
+
+    function onTouchStart(event) {
+      clear();
+      if (event.touches.length !== 1 || !scroll.hasAttribute(fadeAttribute)) return;
+      const top = scrollOffset();
+      const maximum = scroll.scrollHeight - scroll.clientHeight;
+      if (maximum <= 0 || maximum - top > maxNearBottom) return;
+      gesture = { y: event.touches[0].clientY, startTop: top, top, away: false };
+    }
+
+    function onTouchMove(event) {
+      if (!gesture) return;
+      if (event.touches.length !== 1) {
+        clear();
+        return;
+      }
+      const y = event.touches[0].clientY;
+      const movement = y - gesture.y;
+      if (Math.abs(movement) < 2) return;
+      gesture.y = y;
+      gesture.away = movement > 0;
+      const top = scrollOffset();
+      gesture.top = gesture.away ? Math.min(gesture.top, top) : top;
+    }
+
+    function onScroll() {
+      const top = scrollOffset();
+      if (gesture?.away) gesture.top = Math.min(gesture.top, top);
+      if (!released) return;
+      if (Date.now() > released.until || scroll.clientHeight !== released.height ||
+          scroll.scrollHeight !== released.contentHeight) {
+        released = null;
+        return;
+      }
+      // Let inertia carry the list farther up. Correct only movement toward
+      // the composer after a real move away from the bottom.
+      if (top < released.top) {
+        released.top = top;
+        return;
+      }
+      if (released.startTop - released.top < minManualDistance || top - released.top < 2) return;
+      const desiredTop = released.top;
+      if (--released.corrections === 0) released = null;
+      scroll.scrollTo({ top: desiredTop, behavior: "instant" });
+    }
+
+    function onTouchEnd() {
+      if (!gesture?.away) {
+        clear();
+        return;
+      }
+      released = {
+        startTop: gesture.startTop,
+        top: Math.min(gesture.top, scrollOffset()),
+        until: Date.now() + releaseWindow,
+        height: scroll.clientHeight,
+        contentHeight: scroll.scrollHeight,
+        corrections: 4,
+      };
+      gesture = null;
+      onScroll();
+    }
+
+    const listeners = {
+      touchstart: onTouchStart,
+      touchmove: onTouchMove,
+      touchend: onTouchEnd,
+      touchcancel: clear,
+      scroll: onScroll,
+      wheel: clear,
+    };
+    for (const [event, listener] of Object.entries(listeners)) {
+      scroll.addEventListener(event, listener, { passive: true });
+    }
+    room.addEventListener("pointerdown", clear, { capture: true, passive: true });
+    room.addEventListener("focusin", clear);
+    return {
+      clear,
+      dispose() {
+        clear();
+        for (const [event, listener] of Object.entries(listeners)) scroll.removeEventListener(event, listener);
+        room.removeEventListener("pointerdown", clear, true);
+        room.removeEventListener("focusin", clear);
+      },
+    };
+  }
+
   function createGlassController(room, state) {
     const decorations = new Map();
     const visible = new Set();
@@ -707,6 +810,7 @@
     let paused = false;
     const fallbackAfter = Date.now() + 500;
     const scroll = room.querySelector(".chat-scroll-area");
+    const manualScroll = preserveManualScroll(scroll, room);
 
     function setMode(next) {
       if (mode === next) return;
@@ -839,12 +943,14 @@
       sync,
       pause() {
         paused = true;
+        manualScroll?.clear();
         if (frame !== null) window.cancelAnimationFrame(frame);
         frame = null;
       },
       dispose() {
         if (frame !== null) window.cancelAnimationFrame(frame);
         observer?.disconnect();
+        manualScroll?.dispose();
         room.removeEventListener("scroll", schedule, true);
         window.removeEventListener("resize", schedule);
         for (const decor of decorations.values()) removeGlass(decor);
