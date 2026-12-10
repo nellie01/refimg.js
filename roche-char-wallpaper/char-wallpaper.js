@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.3.0";
+  const version = "1.3.1";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -506,21 +506,22 @@
     return pixels[offset + 3] >= 250 ? Array.from(pixels.subarray(offset, offset + 3)) : null;
   }
 
-  function controlTintAt(texture, wall, box, fraction) {
+  function controlTintAt(texture, wall, box, fraction, isInputField) {
     const light = texture.light;
     const base = light ? [244, 242, 235] : [22, 32, 45];
     const wallPixel = wallpaperPixel(texture, wall, box.left + box.width * fraction, box.top + box.height / 2);
     const rgb = wallPixel
       ? base.map((channel, i) => Math.round(channel * .72 + wallPixel[i] * .28))
       : base;
-    if (light) return `rgba(${rgb.join(", ")}, .54)`;
-    if (!wallPixel) return `rgba(${rgb.join(", ")}, .55)`;
+    if (light) return `rgba(${rgb.join(", ")}, ${isInputField ? .46 : .54})`;
+    if (!wallPixel) return `rgba(${rgb.join(", ")}, ${isInputField ? .47 : .55})`;
 
     // Keep the dark controls more transparent over dark wallpaper and shade
     // bright patches enough to read the white labels and glyphs.
-    let opacity = .30;
-    while (opacity < .79 && blendedLuminance(rgb, wallPixel, opacity) > .17) opacity += .04;
-    return `rgba(${rgb.join(", ")}, ${opacity.toFixed(2)})`;
+    const step = isInputField ? 2 : 4;
+    let opacity = isInputField ? 22 : 30;
+    while (opacity < 82 && blendedLuminance(rgb, wallPixel, opacity / 100) > .17) opacity += step;
+    return `rgba(${rgb.join(", ")}, ${(opacity / 100).toFixed(2)})`;
   }
 
   function clearControl(control) {
@@ -533,7 +534,8 @@
       const box = control.getBoundingClientRect();
       if (!box.width || !box.height) continue;
       const fractions = box.width > 110 ? [.05, .25, .5, .75, .95] : [.15, .85];
-      const stops = fractions.map(fraction => controlTintAt(texture, wall, box, fraction));
+      const isInputField = control.matches(".chat-input-field");
+      const stops = fractions.map(fraction => controlTintAt(texture, wall, box, fraction, isInputField));
       putStyle(control, controlTint, `linear-gradient(90deg, ${stops.join(", ")})`);
       if (control.getAttribute(controlGlass) !== tone) control.setAttribute(controlGlass, tone);
     }
