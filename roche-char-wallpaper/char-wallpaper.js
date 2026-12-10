@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.4.1";
+  const version = "1.4.2";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -594,7 +594,7 @@
     const rim = context.createImageData(sampleWidth, sampleHeight);
     const veil = light ? [236, 235, 229] : [23, 29, 34];
     const stroke = light ? [68, 76, 83] : [238, 247, 251];
-    const maximumAlpha = light ? .44 : .51;
+    const maximumAlpha = light ? .38 : .51;
     for (let index = 0; index < wallpaperPixels.length; index += 4) {
       if (wallpaperPixels[index + 3] < 250 || pixels[index + 3] < 250) continue;
       const outside = [wallpaperPixels[index], wallpaperPixels[index + 1], wallpaperPixels[index + 2]];
