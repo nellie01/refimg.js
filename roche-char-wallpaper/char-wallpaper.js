@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.4.8";
+  const version = "1.4.9";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -445,6 +445,7 @@
     ":is(.chat-header__inner, .chat-header-title, .chat-header-button--settings)[" + controlGlass + "]:not([hidden])";
   const chromeFooter = roomSelector + "[" + edgeGlass + "] .legacy-bottom-bar.chat-glass-surface " +
     ".chat-input-bar:has(.chat-input-textarea) :is(.chat-input-plus, .chat-input-field)[" + controlGlass + "]:not([hidden])";
+  const composerFrost = "--roche-composer-frost";
   const chromeCss = `
     ${controlScope} {
       --roche-control-text: #111114;
@@ -493,6 +494,25 @@
     ${chromeHeader}, ${chromeFooter} {
       -webkit-backdrop-filter: none !important;
       backdrop-filter: none !important;
+    }
+    ${chromeFooter}.chat-input-field {
+      background: var(${controlTint}) !important;
+      --roche-composer-frost-veil: rgb(240 244 250 / .24);
+    }
+    ${chromeFooter}.chat-input-field[${controlGlass}="dark"] {
+      --roche-composer-frost-veil: rgb(19 28 42 / .40);
+    }
+    ${chromeFooter}.chat-input-field::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      border-radius: inherit;
+      pointer-events: none;
+      background:
+        linear-gradient(var(--roche-composer-frost-veil), var(--roche-composer-frost-veil)),
+        var(${composerFrost}, none) !important;
+      opacity: .48 !important;
     }
     ${roomSelector}[${edgeGlass}] .chat-header:has(.chat-header-title)::before,
     ${roomSelector} .legacy-bottom-bar.chat-glass-surface:has(.chat-input-field[${controlGlass}])::before {
@@ -817,6 +837,7 @@
   function clearControl(control) {
     control.removeAttribute(controlGlass);
     control.style.removeProperty(controlTint);
+    if (control.matches(".chat-input-field")) control.style.removeProperty(composerFrost);
   }
 
   function paintControls(controls, texture, wall, tone) {
@@ -830,6 +851,13 @@
       );
       const stops = pixels.map(pixel => controlTintAt(pixel, tone, isFooterControl));
       putStyle(control, controlTint, `linear-gradient(90deg, ${stops.join(", ")})`);
+      if (control.matches(".chat-input-field")) {
+        const x = Math.round(wall.left - box.left - control.clientLeft);
+        const y = Math.round(wall.top - box.top - control.clientTop);
+        const width = Math.round(wall.width);
+        const height = Math.round(wall.height);
+        putStyle(control, composerFrost, `var(${textureVariable}) ${x}px ${y}px / ${width}px ${height}px no-repeat`);
+      }
       if (control.getAttribute(controlGlass) !== tone) control.setAttribute(controlGlass, tone);
     }
   }
