@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.4.6";
+  const version = "1.4.7";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -115,6 +115,41 @@
     "  background: var(" + backgroundVariable + ") !important;",
     "}",
   ].join("\n");
+  const typingRoom = "data-roche-adaptive-typing-room";
+  const typingBubble = "data-roche-adaptive-typing-bubble";
+  const typingDot = ".chat-scroll-area .typing-dot";
+  const typingScope = roomSelector + "[" + typingRoom + "] [" + typingBubble + "]";
+  const typingCss = `
+    ${typingScope} {
+      background: var(--roche-typing-background) !important;
+    }
+    ${typingScope} .typing-dot {
+      background-color: var(--roche-typing-dot-color) !important;
+    }
+  `;
+
+  function findTypingBubble(dot) {
+    const list = dot.closest(".chat-scroll-area");
+    let fallback = null;
+    for (let node = dot.parentElement; node && node !== list; node = node.parentElement) {
+      if (node.matches(".chat-message-row, .chat-message, .chat-message-content, .chat-viewport-root")) break;
+      if (node.hasAttribute(typingBubble)) return node;
+      if (node.querySelectorAll(".typing-dot").length < 2) continue;
+      fallback ??= node;
+      const fill = getComputedStyle(node).backgroundColor;
+      if (fill && fill !== "transparent" && fill !== "rgba(0, 0, 0, 0)") return node;
+    }
+    return fallback;
+  }
+
+  function markTypingBubbles(room) {
+    if (!room.hasAttribute(typingRoom)) return;
+    for (const dot of room.querySelectorAll(typingDot)) {
+      const bubble = findTypingBubble(dot);
+      if (bubble && !bubble.hasAttribute(typingBubble)) bubble.setAttribute(typingBubble, "");
+    }
+  }
+
   const previewPaletteScope = roomSelector + "[" + previewPalette + "] ";
   const previewPaletteCss = `
     ${previewPaletteScope}${voiceBubble},
@@ -406,6 +441,10 @@
   const edgeGlass = "data-roche-wallpaper-glass-edges";
   const controlScope = roomSelector + " :is(" + glassControls + ")[" + controlGlass + "]";
   const controlTint = "--roche-glass-control-tint";
+  const chromeHeader = roomSelector + "[" + edgeGlass + "] .chat-header:has(.chat-header-title) " +
+    ":is(.chat-header__inner, .chat-header-title, .chat-header-button--settings)[" + controlGlass + "]:not([hidden])";
+  const chromeFooter = roomSelector + "[" + edgeGlass + "] .legacy-bottom-bar.chat-glass-surface " +
+    ".chat-input-bar:has(.chat-input-textarea) :is(.chat-input-plus, .chat-input-field)[" + controlGlass + "]:not([hidden])";
   const chromeCss = `
     ${controlScope} {
       --roche-control-text: #111114;
@@ -436,13 +475,28 @@
       background: currentColor !important;
     }
     ${controlScope}.chat-header-title::after { opacity: .68; }
-    ${controlScope}.chat-input-field:focus-within {
-      border-color: rgba(105, 169, 249, .72) !important;
+    ${chromeHeader}, ${chromeFooter} {
+      --roche-glass-rim: rgb(45 61 78 / .21);
+      --roche-glass-glint: rgb(255 255 255 / .69);
+      --roche-glass-reflection: rgb(255 255 255 / .48);
+      border-color: var(--roche-glass-rim) !important;
+      box-shadow:
+        inset .65px 1.15px 1.35px -.55px var(--roche-glass-glint),
+        inset -.55px -.85px 1.2px -.5px var(--roche-glass-reflection),
+        0 2px 4px rgb(25 38 57 / .10) !important;
     }
-    ${controlScope}:is(.chat-input-plus, .chat-input-field) {
-      -webkit-backdrop-filter: blur(3px) !important;
-      backdrop-filter: blur(3px) !important;
-      box-shadow: inset 0 1px 0 var(--roche-control-highlight) !important;
+    ${chromeHeader}[${controlGlass}="dark"], ${chromeFooter}[${controlGlass}="dark"] {
+      --roche-glass-rim: rgb(220 235 252 / .31);
+      --roche-glass-glint: rgb(234 246 255 / .43);
+      --roche-glass-reflection: rgb(222 239 255 / .28);
+    }
+    ${chromeHeader}:is(.chat-header-title, .chat-header-button--settings) {
+      -webkit-backdrop-filter: blur(6px) saturate(1.14) !important;
+      backdrop-filter: blur(6px) saturate(1.14) !important;
+    }
+    ${chromeFooter} {
+      -webkit-backdrop-filter: blur(4px) saturate(1.13) !important;
+      backdrop-filter: blur(4px) saturate(1.13) !important;
     }
     ${roomSelector}[${edgeGlass}] .chat-header:has(.chat-header-title)::before,
     ${roomSelector} .legacy-bottom-bar.chat-glass-surface:has(.chat-input-field[${controlGlass}])::before {
@@ -1213,7 +1267,7 @@
     document.getElementById(pluginId)?.remove();
     const sheet = document.createElement("style");
     sheet.id = pluginId;
-    sheet.textContent = css + previewPaletteCss + glassCss + chromeCss + voiceWaveCss;
+    sheet.textContent = css + previewPaletteCss + glassCss + chromeCss + voiceWaveCss + typingCss;
     document.head.append(sheet);
 
     const activeRooms = new Map();
@@ -1244,11 +1298,17 @@
       state.glass = null;
       state.palette = result?.palette;
       if (!state.palette) {
+        clearTyping(room);
         clearPalette(room);
         state.status = "当前壁纸无法取色，已使用主题原色";
         status(state.status);
         return;
       }
+      putStyle(room, "--roche-typing-background", state.palette.background);
+      putStyle(room, "--roche-typing-dot-color", state.palette.foreground === "#fff"
+        ? "rgba(255, 255, 255, .74)" : "rgba(40, 45, 51, .55)");
+      room.setAttribute(typingRoom, "");
+      markTypingBubbles(room);
       if (result.texture) {
         state.texture = result.texture;
         state.glass = createGlassController(room, state);
@@ -1284,8 +1344,18 @@
       }
     }
 
+    function clearTyping(room) {
+      room.removeAttribute(typingRoom);
+      room.style.removeProperty("--roche-typing-background");
+      room.style.removeProperty("--roche-typing-dot-color");
+      for (const bubble of room.querySelectorAll("[" + typingBubble + "]")) {
+        bubble.removeAttribute(typingBubble);
+      }
+    }
+
     function clearRoom(room) {
       activeRooms.get(room)?.glass?.dispose();
+      clearTyping(room);
       clearPalette(room);
       activeRooms.delete(room);
     }
@@ -1311,6 +1381,18 @@
         node.nodeType === 1 && (node.matches(selector) || node.querySelector(selector)),
       ));
       if (roomAdded) refresh();
+      if (!enabled) return;
+      const typingRooms = new Set();
+      for (const record of records) {
+        const room = record.target.closest?.(roomSelector + "[" + typingRoom + "]");
+        if (!room || typingRooms.has(room)) continue;
+        for (const node of record.addedNodes) {
+          if (node.nodeType !== 1 || !(node.matches(".typing-dot") || node.querySelector(".typing-dot"))) continue;
+          typingRooms.add(room);
+          break;
+        }
+      }
+      for (const room of typingRooms) markTypingBubbles(room);
     }) : null;
     roomObserver?.observe(document.body || document.documentElement, { childList: true, subtree: true });
     if (enabled) refresh();
