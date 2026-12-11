@@ -1,10 +1,10 @@
 {
   "id": "roche-char-wallpaper-palette",
   "name": "Char 气泡随壁纸取色",
-  "version": "1.4.7",
-  "description": "同步原生三点打字气泡的壁纸配色，并细化顶部和输入栏的玻璃反光与轻磨砂。",
+  "version": "1.4.8",
+  "description": "以静态反光保留玻璃边缘，减少滑动时的实时模糊和重复 DOM 检查。",
   "author": "ChatGPT",
-  "entry": "https://raw.githubusercontent.com/nellie01/refimg.js/main/roche-char-wallpaper/char-wallpaper-v1.4.7.js",
+  "entry": "https://raw.githubusercontent.com/nellie01/refimg.js/main/roche-char-wallpaper/char-wallpaper-v1.4.8.js",
   "hash": "",
   "permissions": [
     "ui"

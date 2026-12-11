@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.4.7";
+  const version = "1.4.8";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -490,13 +490,9 @@
       --roche-glass-glint: rgb(234 246 255 / .43);
       --roche-glass-reflection: rgb(222 239 255 / .28);
     }
-    ${chromeHeader}:is(.chat-header-title, .chat-header-button--settings) {
-      -webkit-backdrop-filter: blur(6px) saturate(1.14) !important;
-      backdrop-filter: blur(6px) saturate(1.14) !important;
-    }
-    ${chromeFooter} {
-      -webkit-backdrop-filter: blur(4px) saturate(1.13) !important;
-      backdrop-filter: blur(4px) saturate(1.13) !important;
+    ${chromeHeader}, ${chromeFooter} {
+      -webkit-backdrop-filter: none !important;
+      backdrop-filter: none !important;
     }
     ${roomSelector}[${edgeGlass}] .chat-header:has(.chat-header-title)::before,
     ${roomSelector} .legacy-bottom-bar.chat-glass-surface:has(.chat-input-field[${controlGlass}])::before {
@@ -1377,21 +1373,21 @@
     document.addEventListener("visibilitychange", refresh);
     const roomObserver = typeof MutationObserver === "function" ? new MutationObserver(records => {
       const selector = roomSelector + ", .chat-scroll-area";
-      const roomAdded = records.some(record => [...record.addedNodes].some(node =>
-        node.nodeType === 1 && (node.matches(selector) || node.querySelector(selector)),
-      ));
-      if (roomAdded) refresh();
       if (!enabled) return;
+      let roomAdded = false;
       const typingRooms = new Set();
       for (const record of records) {
         const room = record.target.closest?.(roomSelector + "[" + typingRoom + "]");
-        if (!room || typingRooms.has(room)) continue;
         for (const node of record.addedNodes) {
-          if (node.nodeType !== 1 || !(node.matches(".typing-dot") || node.querySelector(".typing-dot"))) continue;
-          typingRooms.add(room);
-          break;
+          // Scrolling can insert many plugin-owned glass outlines in one batch.
+          if (node.nodeType !== 1 || node.hasAttribute(glassOutline)) continue;
+          if (!roomAdded && (node.matches(selector) || node.querySelector(selector))) roomAdded = true;
+          if (room && !typingRooms.has(room) && (node.matches(".typing-dot") || node.querySelector(".typing-dot"))) {
+            typingRooms.add(room);
+          }
         }
       }
+      if (roomAdded) refresh();
       for (const room of typingRooms) markTypingBubbles(room);
     }) : null;
     roomObserver?.observe(document.body || document.documentElement, { childList: true, subtree: true });
