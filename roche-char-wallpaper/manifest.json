@@ -1,10 +1,10 @@
 {
   "id": "roche-char-wallpaper-palette",
   "name": "Char 气泡随壁纸取色",
-  "version": "1.5.0",
-  "description": "输入框静止时恢复实时磨砂，滑动时使用预模糊壁纸并减少气泡样式写入。",
+  "version": "1.5.1",
+  "description": "输入框保持连续磨砂效果，移除滚动状态间的视觉跳变。",
   "author": "ChatGPT",
-  "entry": "https://raw.githubusercontent.com/nellie01/refimg.js/main/roche-char-wallpaper/char-wallpaper-v1.5.0.js",
+  "entry": "https://raw.githubusercontent.com/nellie01/refimg.js/main/roche-char-wallpaper/char-wallpaper-v1.5.1.js",
   "hash": "",
   "permissions": [
     "ui"

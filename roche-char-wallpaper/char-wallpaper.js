@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.5.0";
+  const version = "1.5.1";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -446,7 +446,6 @@
   const chromeFooter = roomSelector + "[" + edgeGlass + "] .legacy-bottom-bar.chat-glass-surface " +
     ".chat-input-bar:has(.chat-input-textarea) :is(.chat-input-plus, .chat-input-field)[" + controlGlass + "]:not([hidden])";
   const composerFrost = "--roche-composer-frost";
-  const composerScrolling = "data-roche-composer-scrolling";
   const chromeCss = `
     ${controlScope} {
       --roche-control-text: #111114;
@@ -500,7 +499,7 @@
       background: var(${controlTint}) !important;
       --roche-composer-frost-veil: rgb(240 244 250 / .24);
     }
-    ${chromeFooter}.chat-input-field:not([${composerScrolling}]) {
+    ${chromeFooter}.chat-input-field {
       -webkit-backdrop-filter: blur(7px) saturate(1.12) !important;
       backdrop-filter: blur(7px) saturate(1.12) !important;
     }
@@ -1249,49 +1248,20 @@
     const settleTime = 160;
     const touches = new Set();
     let resumeAt = 0;
-    let scrollingList = null;
-    let composer = null;
-    let settleTimer = null;
-
-    function clearComposerState() {
-      composer?.removeAttribute(composerScrolling);
-      composer = null;
-      scrollingList = null;
-    }
 
     function reset() {
       touches.clear();
       resumeAt = 0;
-      if (settleTimer !== null) window.clearTimeout(settleTimer);
-      settleTimer = null;
-      clearComposerState();
     }
 
-    function settle() {
-      settleTimer = null;
-      if (touches.size) return;
-      const remaining = resumeAt - performance.now();
-      if (remaining > 0) settleTimer = window.setTimeout(settle, remaining);
-      else clearComposerState();
-    }
-
-    function markMovement(list) {
-      if (list && (list !== scrollingList || !composer?.isConnected)) {
-        clearComposerState();
-        scrollingList = list;
-        composer = list.closest(roomSelector)?.querySelector(".legacy-bottom-bar .chat-input-field");
-        composer?.setAttribute(composerScrolling, "");
-      }
+    function markMovement() {
       resumeAt = performance.now() + settleTime;
-      if (settleTimer === null) settleTimer = window.setTimeout(settle, settleTime);
     }
 
     const listeners = {
       touchstart(event) {
-        const list = event.target.closest?.(listSelector);
-        if (!list) return;
+        if (!event.target.closest?.(listSelector)) return;
         for (const touch of event.changedTouches) touches.add(touch.identifier);
-        markMovement(list);
       },
       touchend(event) {
         for (const touch of event.changedTouches) {
@@ -1299,7 +1269,7 @@
         }
       },
       scroll(event) {
-        if (event.target.matches?.(listSelector)) markMovement(event.target);
+        if (event.target.matches?.(listSelector)) markMovement();
       },
     };
     listeners.touchcancel = listeners.touchend;
@@ -1315,7 +1285,6 @@
         if (!touches.size && performance.now() >= resumeAt) refresh();
       },
       dispose() {
-        reset();
         for (const [type, listener] of Object.entries(listeners)) {
           document.removeEventListener(type, listener, true);
         }
