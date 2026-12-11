@@ -6,7 +6,7 @@
 (() => {
  'use strict';
  window.RocheNaturalInitiative?.destroy?.();
- const KEY='roche.naturalInitiative.v1', CONTACT_KEY=KEY+'.contacts', GROUP_KEY=KEY+'.groups', GROUP_CHECK_KEY=KEY+'.groupChecks', CLOUD_KEY=KEY+'.cloud', VERSION='1.6.1', original=window.fetch;
+ const KEY='roche.naturalInitiative.v1', CONTACT_KEY=KEY+'.contacts', GROUP_KEY=KEY+'.groups', GROUP_CHECK_KEY=KEY+'.groupChecks', CLOUD_KEY=KEY+'.cloud', VERSION='1.6.2', original=window.fetch;
  if(typeof original!=='function'||!window.RochePlugin?.register)return;
  const defaults={enabled:true,min:25,max:110,unanswered:2,quiet:false,periods:[{start:'01:00',end:'07:00'}],realistic:false,sharing:true,cloud:false};
  let saved;try{saved=JSON.parse(localStorage.getItem(KEY)||'{}');}catch{saved={};}
@@ -342,7 +342,14 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
   const reason=has?'content':['format','duplicate','silence','empty'].find(s=>reasons.has(s))||'empty';
   return {body:out,known,has,nextMinutes,reason,preview:Array.from(previews.join('\n')).slice(0,600).join('')};
  }
- function note(s){last=s;for(const p of panels){const el=p.querySelector('[data-state]');if(el)el.textContent=last;const count=p.querySelector('[data-count]');if(count)count.textContent='已识别 '+matched+' 次检查';}}
+ const contactChecks=new Map();
+ function paintContactCheck(root){
+  const check=contactChecks.get(root.querySelector('[data-target]')?.value);
+  const state=root.querySelector('[data-state]'),count=root.querySelector('[data-count]');
+  if(state)state.textContent=check?.text||'当前私聊暂无检查记录。';
+  if(count)count.textContent='本私聊已识别 '+(check?.count||0)+' 次检查';
+ }
+ function note(s){last=s;}
  async function wrapped(input,init,groupLocked=false){
   if(!active||!cfg.enabled)return original.call(this,input,init);
   const request=input instanceof Request?input:null;
@@ -380,15 +387,22 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
    });
   }
   matched++;const {meta,rec}=job,testing=!!trial?.busy&&trial.key===meta.key;
+  const conversationId=meta.kind==='group'?'':String(meta.conversationId||bridge?.state.conversations.find(conv=>conversationInfo(bridge,conv)?.key===meta.key)?.id||'');
+  const count=(contactChecks.get(conversationId)?.count||0)+1;
+  function report(text){
+   if(!conversationId)return;
+   contactChecks.set(conversationId,{text,count});
+   for(const panel of panels)paintContactCheck(panel);
+  }
   if(meta.kind==='group')groupMatched.set(meta.groupId,(groupMatched.get(meta.groupId)||0)+1);
   // Server-side scheduled delivery is not under this page's control: enhance new job prompts only.
   const scheduled=job.cloud&&/\/api\/schedule(?:\?|$)/.test(url);
   const permit=automatic.get(meta.key),ownCheck=!!permit&&!permit.used&&cfg.realistic;
   const managed=meta.kind!=='group'&&cfg.realistic&&!!bridge?.run&&!!navigator.locks?.request&&!continuousHosting()&&localStorage.getItem('noir_webpush_char_activity_enabled')!=='true';
-  if(!scheduled&&!testing&&managed&&!ownCheck){note(meta.char+'：真人模式由本页安排时机，本次原定时未调用模型。');return emptyResponse();}
+  if(!scheduled&&!testing&&managed&&!ownCheck){report(meta.char+'：真人模式由本页安排时机，本次原定时未调用模型。');return emptyResponse();}
   if(!scheduled&&(pending.has(meta.key)||quietNow()||testing&&trial.requests>0||!testing&&((!ownCheck&&Date.now()<rec.next)||rec.rounds>=cfg.unanswered))){
    if(meta.kind==='group')recordGroupCheck(meta.groupId,'已识别群漫谈。当前在冷却、勿扰或连续主动限制内，这次未调用模型。');
-   note(meta.char+'：这次保持安静，未调用模型。');return emptyResponse();
+   report(meta.char+'：这次保持安静，未调用模型。');return emptyResponse();
   }
   if(ownCheck)permit.used=true;
   const next={...init,body:JSON.stringify(job.body)};
@@ -396,24 +410,24 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
   if(testing){trial.requests++;trial.phase='waiting';trial.message='已接入后台私聊请求，正在等待模型判断…';paintTrial();}
   pending.add(meta.key);
   try{
-   note(meta.char+'：结合上下文判断是否值得开口。');
+   report(meta.char+'：结合上下文判断是否值得开口。');
    const response=await original.call(this,target,request?undefined:next);
-   if(!response.ok){if(meta.kind==='group')recordGroupCheck(meta.groupId,'群漫谈请求返回 HTTP '+response.status+'。');if(testing){trial.phase='error';trial.message='聊天接口返回 HTTP '+response.status+'，请检查原系统 API 设置。';paintTrial();}note(meta.char+'：原接口返回错误，未重试。');return response;}
-   if(scheduled){if(meta.kind==='group')recordGroupCheck(meta.groupId,'云端排队请求已带自然主动规则。');note(meta.char+'：新云端任务已加入自然主动规则；云端送达不受本页冷却控制。');return response;}
-   let parsed;try{parsed=await response.clone().json();}catch{if(testing){trial.phase='error';trial.message='接口已返回，但当前返回格式未识别；请检查 API 返回设置。';paintTrial();}note('返回格式无法识别，保留原系统处理。');return response;}
+   if(!response.ok){if(meta.kind==='group')recordGroupCheck(meta.groupId,'群漫谈请求返回 HTTP '+response.status+'。');if(testing){trial.phase='error';trial.message='聊天接口返回 HTTP '+response.status+'，请检查原系统 API 设置。';paintTrial();}report(meta.char+'：原接口返回错误，未重试。');return response;}
+   if(scheduled){if(meta.kind==='group')recordGroupCheck(meta.groupId,'云端排队请求已带自然主动规则。');report(meta.char+'：新云端任务已加入自然主动规则；云端送达不受本页冷却控制。');return response;}
+   let parsed;try{parsed=await response.clone().json();}catch{if(testing){trial.phase='error';trial.message='接口已返回，但当前返回格式未识别；请检查 API 返回设置。';paintTrial();}report('返回格式无法识别，保留原系统处理。');return response;}
    if(!active||!cfg.enabled)return response;
    const r=rewriteReply(parsed,meta);
-   if(!r.known){if(testing){trial.phase='error';trial.message='接口已返回，但未找到支持的消息格式。';paintTrial();}note('返回格式无法识别，保留原系统处理。');return response;}
+   if(!r.known){if(testing){trial.phase='error';trial.message='接口已返回，但未找到支持的消息格式。';paintTrial();}report('返回格式无法识别，保留原系统处理。');return response;}
    const noContent={silence:'模型明确返回了 [保持安静]。',empty:'模型返回空白，没有消息正文。',duplicate:'模型返回的内容与近期消息重复，已被过滤。',format:'模型返回了内容，但不符合消息格式，未发送。'}[r.reason]||'未取得可发送的内容。';
    if(testing){trial.preview=r.preview;trial.phase=r.has?'content':trial.mode==='send'||r.reason==='format'?'error':'quiet';trial.message=r.has?'已收到消息内容，正在交给聊天系统。':(trial.mode==='send'?'发送测试未完成：':'本次自然判断：')+noContent;paintTrial();}
    rec.seen=Date.now();
    rec.next=Date.now()+60000*(cfg.realistic?(r.nextMinutes||45+Math.random()*75):(r.has?cfg.min+Math.random()*(cfg.max-cfg.min):5+Math.random()*10));
    if(r.has)rec.rounds++;
    if(meta.kind==='group')recordGroupCheck(meta.groupId,r.has?'自然主动规则已用，本轮有消息交给 Roche。':'自然主动规则已用。'+noContent);
-   save();note(meta.char+(r.has?'：返回了消息内容，交给原系统发送。':'：'+noContent));
+   save();report(meta.char+(r.has?'：返回了消息内容，交给原系统发送。':'：'+noContent));
    const headers=new Headers(response.headers);headers.delete('content-length');headers.delete('content-encoding');
    return new Response(JSON.stringify(r.body),{status:response.status,statusText:response.statusText,headers});
-  }catch(error){if(testing){trial.phase='error';trial.message='请求中断或网络失败；没有自动重试。';paintTrial();}note(meta.char+'：请求中断，插件未自动重试。');throw error;}finally{pending.delete(meta.key);}
+  }catch(error){if(testing){trial.phase='error';trial.message='请求中断或网络失败；没有自动重试。';paintTrial();}report(meta.char+'：请求中断，插件未自动重试。');throw error;}finally{pending.delete(meta.key);}
  }
  window.fetch=wrapped;
  function isNativeRunner(fn){
@@ -427,7 +441,7 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
  function isNativeState(state){return !!state&&typeof state==='object'&&Array.isArray(state.conversations)&&Array.isArray(state.contacts)&&Array.isArray(state.personas)&&state.messages&&typeof state.messages==='object';}
  const corePath=/\/ai-core-[\w-]+\.js$/;
  const loaderPath=/\/(?:index|access-bootstrap|App|verifiedRuntime|ChatSettings)-[\w-]+\.js$/;
- const verifiedBuilds={'ai-core-CLmcR849.js':['w','dZ'],'ai-core-XL_vD4_9.js':['w','dZ'],'ai-core-CQV3BCOz.js':['t','dV'],'ai-core-De7sMNqT.js':['w','dZ'],'ai-core-D1y7ffXM.js':['w','dZ']};
+ const verifiedBuilds={'ai-core-CLmcR849.js':['w','dZ'],'ai-core-XL_vD4_9.js':['w','dZ'],'ai-core-CQV3BCOz.js':['t','dV'],'ai-core-De7sMNqT.js':['w','dZ'],'ai-core-D1y7ffXM.js':['w','dZ'],'ai-core-BdNCIbaC.js':['w','dZ']};
  async function beforeTimeout(task,milliseconds){
   let timer;
   try{return await Promise.race([task,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),milliseconds);})]);}
@@ -689,7 +703,7 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
   try{
    const core=await loadBridge(true);if(core)fillContacts(root,core);else paintContact(root);paintGroups(root,core);
    if(!core)groupNote.textContent=bridgeDetail||'暂时无法读取群聊，请重试。';
-   const info=core?fillTargets(root,core):null;
+   const info=core?fillTargets(root,core):null;paintContactCheck(root);
    const autonomous=info?.conv.localSettings?.autonomousStrategy?.enabled===true;
    const cloud=continuousHosting()||localStorage.getItem('noir_webpush_char_activity_enabled')==='true';
    const rows=[['自然主动',cfg.enabled?'已开启':'请先打开上方总开关',cfg.enabled],['网页接入',core?(core.run?'已适配，可试运行':'已读取会话，私聊试运行暂未适配'):bridgeDetail||'未适配此版本，暂不能手动试运行',!!core],['原会话漫谈',info?(info.conv.localSettings?.directMessageActivity?.enabled?'已开启 · '+info.char.name:'请先开启此角色的“启用漫谈”'):core?'暂无可用私聊，请先打开一次角色聊天':'待网页接入后读取',!!info?.conv.localSettings?.directMessageActivity?.enabled],['勿扰时段',quietNow()?'当前勿扰，不会试运行':'当前可检查',!quietNow()],['云端定时',cloud?'已开启，任务由后端安排':'未开启',cloud]];
@@ -791,7 +805,7 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
   '<div class="ni-card"><h4>群聊独立开关</h4><select data-group-target aria-label="选择自然主动群聊" disabled></select><div class="ni-row ni-divider"><p class="ni-label">对这个群启用</p><label class="ni-switch"><input type="checkbox" role="switch" data-group-enabled aria-label="对所选群聊启用自然主动" disabled><span></span></label></div><p class="ni-hint" data-group-note></p><button type="button" class="ni-btn" data-group-refresh>检查群聊接入 · 免费</button><p class="ni-hint" data-group-receipt role="status" hidden></p><p class="ni-hint" data-group-cloud-report role="status" hidden></p><p class="ni-hint">网页上的群漫谈沿用 Roche 的检查时机。后端自行生成的持续托管任务由后端控制。</p></div>'+
   '<div class="ni-card"><h4>相处节奏</h4><div class="ni-segment" role="group" aria-label="主动模式"><button type="button" data-mode="normal">普通模式</button><button type="button" data-mode="realistic">真人模式</button></div><p class="ni-mode-note" data-mode-note></p><div data-normal><div class="ni-timing"><label class="ni-num"><input type="number" data-key="min" min="5" max="720" aria-label="最短冷却分钟"><span>分钟</span></label><span class="ni-dash">至</span><label class="ni-num"><input type="number" data-key="max" min="5" max="1440" aria-label="最长冷却分钟"><span>分钟</span></label></div><p class="ni-hint">一次主动后，随机安静这么久</p></div><div class="ni-row ni-divider"><div><p class="ni-label">留一点空间</p><p class="ni-hint">你没回复时，最多主动几轮</p></div><label class="ni-num ni-limit"><input type="number" data-key="unanswered" min="1" max="5" aria-label="未回复最多主动轮数"><span>轮</span></label></div><div class="ni-row ni-divider"><div><p class="ni-label">日常小分享</p><p class="ni-hint">依据人设与场景，延伸生活小事</p></div>'+toggle('sharing','允许日常小分享')+'</div></div>'+
   '<div class="ni-card"><div class="ni-row"><div><h4 class="ni-quiet-title">'+icon('moon')+' 勿扰时间</h4><p class="ni-hint">按这台设备的时间，留一段安静</p></div>'+toggle('quiet','启用勿扰时间')+'</div><div data-quiet-body><div data-periods></div><button type="button" class="ni-add" data-add>＋ 新增时段</button><p class="ni-hint">支持跨午夜；起止相同表示全天勿扰</p></div></div>'+
-  '<div class="ni-card" data-enabled="true"><div class="ni-row"><h4>检查与测试</h4><span class="ni-meta" data-count>已识别 '+matched+' 次检查</span></div><div class="ni-status"><i class="ni-dot"></i><p data-state aria-live="polite"></p></div><select data-target aria-label="选择试运行角色" hidden></select><div class="ni-report" data-report hidden></div><div class="ni-actions"><button type="button" class="ni-btn" data-inspect>检查接入 · 免费</button><button type="button" class="ni-btn ni-primary" data-test disabled>测试发一条</button></div><p class="ni-hint">明确要求模型生成一条文字，直接发到所选角色聊天。<br>会调用你的聊天模型，可能计费；不自动重试。</p><button type="button" class="ni-decision" data-decision disabled>模拟自然判断 · 可能保持安静</button><div class="ni-trial" data-trial role="status" hidden></div><details class="ni-help ni-response" data-response hidden><summary>本次模型返回 · 最多600字</summary><pre data-response-text></pre></details></div>'+
+  '<div class="ni-card" data-enabled="true"><div class="ni-row"><h4>检查与测试</h4><span class="ni-meta" data-count>本私聊已识别 0 次检查</span></div><div class="ni-status"><i class="ni-dot"></i><p data-state aria-live="polite"></p></div><select data-target aria-label="选择试运行角色" hidden></select><div class="ni-report" data-report hidden></div><div class="ni-actions"><button type="button" class="ni-btn" data-inspect>检查接入 · 免费</button><button type="button" class="ni-btn ni-primary" data-test disabled>测试发一条</button></div><p class="ni-hint">明确要求模型生成一条文字，直接发到所选角色聊天。<br>会调用你的聊天模型，可能计费；不自动重试。</p><button type="button" class="ni-decision" data-decision disabled>模拟自然判断 · 可能保持安静</button><div class="ni-trial" data-trial role="status" hidden></div><details class="ni-help ni-response" data-response hidden><summary>本次模型返回 · 最多600字</summary><pre data-response-text></pre></details></div>'+
   '<details class="ni-help"><summary>怎么测试？</summary><p>① 打开总开关，在“联系人独立开关”选择 char 并开启，保留角色原来的“启用漫谈”。点“检查接入”。</p><p>② 点“测试发一条”：本轮明确要求模型按角色人设、已有聊天生成一句话，用来检查消息能否真正出现在聊天中。只在这次测试跳过是否开口的判断，日常模式仍可安静。若模型未按要求输出，会显示失败原因，并可展开查看本次返回。</p><p>③ “模拟自然判断”使用日常规则，允许沉默。它用于观察此刻有没有开口动机；也会调用模型，可能计费。明确沉默、空白、重复过滤、格式错误会分别显示。</p><p>④ 想验证日常效果，开启真人模式，退出聊天到小手机首页，保持网页运行。首次通常留出15～45分钟，再结合上下文决定是否开口；观察它是否承接前文，有没有反复追问。一次发送测试不能验证长期节奏。</p><p>⑤ 想验证勿扰，新增一段覆盖当前时间的时段并开启勿扰，再检查接入，应提示“当前勿扰”。结束后删除测试时段。</p></details>'+
   '<div class="ni-card"><div class="ni-row"><h4>云端自然主动</h4>'+toggle('cloud','开启云端自然主动')+'</div><p class="ni-hint" data-cloud-status aria-live="polite"></p></div>'+
   '<details class="ni-help"><summary>运行与计费说明</summary><p>沿用原后台漫谈的上下文和 API。模型判断与生成合并在一次调用中，选择安静也可能计费。</p><p>云端自然主动需要 Roche 的持续后台托管和相应会话的漫谈。规则同步成功后，切换 App 仍可由后端检查。关闭云端开关后，等待同步完成再卸载插件。</p></details>';
@@ -812,7 +826,7 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
   root.querySelector('[data-group-refresh]').onclick=()=>inspectGroup(root);
   root.querySelector('[data-test]').onclick=()=>testOnce(root);
   root.querySelector('[data-decision]').onclick=()=>testOnce(root,'decision');
-  panels.add(root);syncPanels();paintPeriods();paintTrial();paintContact(root);paintGroups(root,bridge);root.querySelector('[data-state]').textContent=cfg.enabled?last:'自然主动已关闭，请打开上方总开关。';root.querySelector('[data-cloud-status]').textContent=cloudStatus;initializeLists(root);requestCloudSync();return root;
+  panels.add(root);syncPanels();paintPeriods();paintTrial();paintContact(root);paintGroups(root,bridge);paintContactCheck(root);root.querySelector('[data-cloud-status]').textContent=cloudStatus;initializeLists(root);requestCloudSync();return root;
  }
  function syncPanels(){for(const root of panels){for(const input of root.querySelectorAll('[data-key]')){const key=input.dataset.key;if(input.type==='checkbox')input.checked=cfg[key];else input.value=cfg[key];}for(const button of root.querySelectorAll('[data-mode]'))button.setAttribute('aria-pressed',String((button.dataset.mode==='realistic')===cfg.realistic));root.querySelector('[data-normal]').hidden=cfg.realistic;root.querySelector('[data-mode-note]').textContent=cfg.realistic?'让角色根据上下文和生活日程，决定下次适合开口的机会。':'沿用原系统的检查时机，有话才说；发过消息后，给彼此留一点空隙。';root.querySelector('[data-quiet-body]').hidden=!cfg.quiet;root.querySelector('[data-enabled]').dataset.enabled=cfg.enabled;for(const button of root.querySelectorAll('[data-test],[data-decision]'))button.disabled=true;root.querySelector('[data-report]').hidden=true;}}
  function paintPeriods(){for(const p of panels){const box=p.querySelector('[data-periods]');box.replaceChildren();cfg.periods.forEach((range,index)=>{const row=document.createElement('div');row.className='ni-period';for(const key of ['start','end']){const input=document.createElement('input');input.type='time';input.value=range[key];input.setAttribute('aria-label','勿扰时段'+(index+1)+(key==='start'?'开始':'结束'));input.onchange=()=>{if(minute(input.value)===null)return;range[key]=input.value;save();for(const panel of panels)for(const button of panel.querySelectorAll('[data-test],[data-decision]'))button.disabled=true;paintPeriods();requestCloudSync();};row.append(input);if(key==='start'){const dash=document.createElement('span');dash.className='ni-dash';dash.textContent='—';row.append(dash);}}const remove=document.createElement('button');remove.type='button';remove.className='ni-remove';remove.textContent='×';remove.setAttribute('aria-label','删除勿扰时段'+(index+1));remove.onclick=()=>{cfg.periods.splice(index,1);save();for(const panel of panels)for(const button of panel.querySelectorAll('[data-test],[data-decision]'))button.disabled=true;paintPeriods();requestCloudSync();};row.append(remove);box.append(row);});p.querySelector('[data-add]').disabled=cfg.periods.length>=12;}}
