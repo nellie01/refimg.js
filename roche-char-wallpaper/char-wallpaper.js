@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.5.1";
+  const version = "1.5.2";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -142,11 +142,68 @@
     return fallback;
   }
 
+  const typingSurfaces = new WeakMap();
+  const typingPaintProps = ["background-color", "background-image", "background-position", "background-size", "background-repeat"];
+
+  function restoreTypingSurface(bubble, original) {
+    for (const name of typingPaintProps) {
+      const [value, priority] = original.get(name);
+      if (value) bubble.style.setProperty(name, value, priority);
+      else bubble.style.removeProperty(name);
+    }
+    bubble.removeAttribute(typingBubble);
+  }
+
   function markTypingBubbles(room) {
     if (!room.hasAttribute(typingRoom)) return;
+    let surfaces = typingSurfaces.get(room);
+    if (!surfaces) typingSurfaces.set(room, surfaces = new Map());
+    const current = new Set();
     for (const dot of room.querySelectorAll(typingDot)) {
       const bubble = findTypingBubble(dot);
-      if (bubble && !bubble.hasAttribute(typingBubble)) bubble.setAttribute(typingBubble, "");
+      if (bubble) current.add(bubble);
+    }
+    for (const [bubble, original] of surfaces) {
+      if (current.has(bubble)) continue;
+      restoreTypingSurface(bubble, original);
+      surfaces.delete(bubble);
+    }
+    for (const bubble of current) {
+      if (surfaces.has(bubble)) continue;
+      const original = new Map(typingPaintProps.map(name =>
+        [name, [bubble.style.getPropertyValue(name), bubble.style.getPropertyPriority(name)]]));
+      surfaces.set(bubble, original);
+      bubble.setAttribute(typingBubble, "");
+    }
+  }
+
+  function paintTypingBubbles(room, texture, wall) {
+    const surfaces = typingSurfaces.get(room);
+    if (!surfaces?.size) return;
+    for (const [bubble, original] of surfaces) {
+      if (!room.contains(bubble) || !bubble.querySelector(".typing-dot")) {
+        restoreTypingSurface(bubble, original);
+        surfaces.delete(bubble);
+        continue;
+      }
+      const box = texture && wall ? bubble.getBoundingClientRect() : null;
+      const local = box && box.width && box.height;
+      const veil = local && texture.light
+        ? "rgba(236, 235, 229, .54)"
+        : local ? `rgba(23, 29, 34, ${darkGlassOpacity(texture, wall, box)})` : null;
+      const paint = local ? [
+        "transparent",
+        `linear-gradient(${veil}, ${veil}), var(${textureVariable})`,
+        `0 0, ${Math.round(wall.left - box.left - bubble.clientLeft)}px ${Math.round(wall.top - box.top - bubble.clientTop)}px`,
+        `100% 100%, ${Math.round(wall.width)}px ${Math.round(wall.height)}px`,
+        "no-repeat",
+      ] : ["var(--roche-typing-background)", "none", "0 0", "auto", "no-repeat"];
+      for (const [index, name] of typingPaintProps.entries()) {
+        if (bubble.style.getPropertyValue(name) !== paint[index] ||
+            bubble.style.getPropertyPriority(name) !== "important") {
+          bubble.style.setProperty(name, paint[index], "important");
+        }
+      }
     }
   }
 
@@ -1045,6 +1102,7 @@
         removeGlass(decor);
         decorations.delete(text);
       }
+      paintTypingBubbles(room, state.texture, wall);
       if (!wall) {
         if (visible.size && Date.now() >= fallbackAfter) setMode("fallback");
         return;
@@ -1184,6 +1242,11 @@
     window.addEventListener("resize", scheduleLayout, { passive: true });
     return {
       sync,
+      syncTyping() {
+        if (!paused && typingSurfaces.get(room)?.size) {
+          paintTypingBubbles(room, state.texture, wallpaperPlacement(state.source, state.texture));
+        }
+      },
       pause() {
         paused = true;
         if (frame !== null) window.cancelAnimationFrame(frame);
@@ -1336,7 +1399,7 @@
         return;
       }
       putStyle(room, "--roche-typing-background", state.palette.background);
-      putStyle(room, "--roche-typing-dot-color", state.palette.foreground === "#fff"
+      putStyle(room, "--roche-typing-dot-color", (result.texture ? !result.texture.light : state.palette.foreground === "#fff")
         ? "rgba(255, 255, 255, .74)" : "rgba(40, 45, 51, .55)");
       room.setAttribute(typingRoom, "");
       markTypingBubbles(room);
@@ -1346,6 +1409,7 @@
         state.glass.sync(true);
       } else {
         applyPalette(room, state.palette);
+        paintTypingBubbles(room);
       }
       state.status = state.glass ? "正在使用当前壁纸的局部玻璃效果" : "已按当前壁纸取色";
       status(state.status);
@@ -1379,9 +1443,8 @@
       room.removeAttribute(typingRoom);
       room.style.removeProperty("--roche-typing-background");
       room.style.removeProperty("--roche-typing-dot-color");
-      for (const bubble of room.querySelectorAll("[" + typingBubble + "]")) {
-        bubble.removeAttribute(typingBubble);
-      }
+      for (const [bubble, original] of typingSurfaces.get(room) || []) restoreTypingSurface(bubble, original);
+      typingSurfaces.delete(room);
     }
 
     function clearRoom(room) {
@@ -1423,7 +1486,12 @@
         }
       }
       if (roomAdded) refresh();
-      for (const room of typingRooms) markTypingBubbles(room);
+      for (const room of typingRooms) {
+        markTypingBubbles(room);
+        const glass = activeRooms.get(room)?.glass;
+        if (glass) glass.syncTyping();
+        else paintTypingBubbles(room);
+      }
     }) : null;
     roomObserver?.observe(document.body || document.documentElement, { childList: true, subtree: true });
     if (enabled) refresh();
