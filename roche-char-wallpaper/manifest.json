@@ -1,12 +1,10 @@
 {
   "id": "roche-char-wallpaper-palette",
   "name": "Char 气泡随壁纸取色",
-  "version": "1.5.2",
-  "description": "正在输入的三点气泡使用与角色消息相同的局部壁纸透色。",
+  "version": "1.5.3",
+  "description": "优化接收新消息与手动滚动时的性能，保留现有玻璃和取色效果。",
   "author": "ChatGPT",
-  "entry": "https://raw.githubusercontent.com/nellie01/refimg.js/main/roche-char-wallpaper/char-wallpaper-v1.5.2.js",
+  "entry": "https://raw.githubusercontent.com/nellie01/refimg.js/main/roche-char-wallpaper/char-wallpaper-v1.5.3.js",
   "hash": "",
-  "permissions": [
-    "ui"
-  ]
+  "permissions": ["ui"]
 }

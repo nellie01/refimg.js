@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.5.2";
+  const version = "1.5.3";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -143,6 +143,7 @@
   }
 
   const typingSurfaces = new WeakMap();
+  const typingLastPaint = new WeakMap();
   const typingPaintProps = ["background-color", "background-image", "background-position", "background-size", "background-repeat"];
 
   function restoreTypingSurface(bubble, original) {
@@ -151,6 +152,7 @@
       if (value) bubble.style.setProperty(name, value, priority);
       else bubble.style.removeProperty(name);
     }
+    typingLastPaint.delete(bubble);
     bubble.removeAttribute(typingBubble);
   }
 
@@ -198,12 +200,16 @@
         `100% 100%, ${Math.round(wall.width)}px ${Math.round(wall.height)}px`,
         "no-repeat",
       ] : ["var(--roche-typing-background)", "none", "0 0", "auto", "no-repeat"];
+      const previous = typingLastPaint.get(bubble);
       for (const [index, name] of typingPaintProps.entries()) {
-        if (bubble.style.getPropertyValue(name) !== paint[index] ||
+        // CSSOM normalizes shorthand positions and rgba strings. Compare our own
+        // previous values, not the normalized serialization of those values.
+        if (previous?.[index] !== paint[index] ||
             bubble.style.getPropertyPriority(name) !== "important") {
           bubble.style.setProperty(name, paint[index], "important");
         }
       }
+      typingLastPaint.set(bubble, paint);
     }
   }
 
@@ -1073,6 +1079,10 @@
     let controls = new Set();
     let inputField = null;
     let controlsDirty = true;
+    let shapeRefreshAt = 0;
+    let syncDirty = false;
+    let themed = false;
+    const pendingAdded = new Set();
     let previousWall = null;
     const composerLayout = { lane: null };
     let frame = null;
@@ -1096,14 +1106,30 @@
     function render() {
       frame = null;
       if (paused || !room.isConnected || document.visibilityState === "hidden") return;
+      // Register new message nodes without scanning the entire conversation.
+      const selector = themed ? themedBubbles : originalReceived;
+      for (const node of pendingAdded) {
+        if (!node.isConnected || !room.contains(node)) continue;
+        const candidates = [...node.querySelectorAll(selector)];
+        if (node.matches(selector)) candidates.push(node);
+        for (const text of candidates) {
+          if (observed.has(text)) continue;
+          observed.add(text);
+          observer?.observe(text);
+          // IntersectionObserver will drop offscreen nodes. New messages get
+          // painted in this frame, instead of waiting for the background poll.
+          visible.add(text);
+        }
+      }
+      pendingAdded.clear();
       const wall = wallpaperPlacement(state.source, state.texture);
       for (const [text, decor] of decorations) {
         if (visible.has(text) && wall && text.isConnected && text.contains(decor.host)) continue;
         removeGlass(decor);
         decorations.delete(text);
       }
-      paintTypingBubbles(room, state.texture, wall);
       if (!wall) {
+        paintTypingBubbles(room, state.texture, wall);
         if (visible.size && Date.now() >= fallbackAfter) setMode("fallback");
         return;
       }
@@ -1135,6 +1161,7 @@
         decor,
         box: decor.outline.getBoundingClientRect(),
       }));
+      paintTypingBubbles(room, state.texture, wall);
       for (const { decor, box } of measurements) {
         const { text } = decor;
         if (!box.width || !box.height) {
@@ -1152,9 +1179,14 @@
           decor.fill.style.backgroundPosition = position;
           decor.position = position;
         }
-        const opacity = tone === "dark" ? darkGlassOpacity(state.texture, wall, box) : .54;
-        if (tone === "dark") putStyle(decor.fill, veilOpacity, String(opacity));
-        paintRim(decor.rim, box, wall, state.texture, opacity);
+        const paintKey = [wall.left, wall.top, wall.width, wall.height,
+          box.left, box.top, box.width, box.height].map(value => Math.round(value * 4)).join(",");
+        if (decor.paintKey !== paintKey) {
+          const opacity = tone === "dark" ? darkGlassOpacity(state.texture, wall, box) : .54;
+          if (tone === "dark") putStyle(decor.fill, veilOpacity, String(opacity));
+          paintRim(decor.rim, box, wall, state.texture, opacity);
+          decor.paintKey = paintKey;
+        }
         if (!text.hasAttribute(glassVisible)) {
           text.setAttribute(glassVisible, "");
           text.setAttribute(glassTone, tone);
@@ -1190,26 +1222,36 @@
 
     function sync(immediate = false) {
       if (paused) return;
-      const themed = getComputedStyle(room).getPropertyValue("--im-glass").trim();
+      themed = !!getComputedStyle(room).getPropertyValue("--im-glass").trim();
       const currentControls = new Set(themed ? room.querySelectorAll(glassControls) : []);
       for (const control of controls) {
         if (!currentControls.has(control)) clearControl(control);
       }
+      if (controls.size !== currentControls.size ||
+          [...currentControls].some(control => !controls.has(control))) {
+        controlsDirty = true;
+      }
       controls = currentControls;
       const nextInput = [...controls].find(control => control.matches(".chat-input-field"));
       if (inputField !== nextInput) {
+        controlsDirty = true;
         if (inputField) layoutObserver?.unobserve(inputField);
         inputField = nextInput;
         if (inputField) layoutObserver?.observe(inputField);
       }
-      controlsDirty = true;
       if (!inputField && scroll?.hasAttribute(fadeAttribute)) clearComposerFade(scroll, composerLayout);
       if (!controls.size) room.removeAttribute(edgeGlass);
       const all = new Set(room.querySelectorAll(themed ? themedBubbles : originalReceived));
       const bounds = (scroll || room).getBoundingClientRect();
+      const membershipChanged = all.size !== observed.size ||
+        [...all].some(text => !observed.has(text));
+      const refreshShapes = immediate || syncDirty || membershipChanged ||
+        performance.now() >= shapeRefreshAt;
+      syncDirty = false;
+      if (refreshShapes) shapeRefreshAt = performance.now() + 3000;
       for (const [text, decor] of decorations) {
         if (all.has(text) && getGlassHost(text) === decor.host &&
-            mirrorGlassShape(decor, getComputedStyle(decor.host, "::before"))) continue;
+            (!refreshShapes || mirrorGlassShape(decor, getComputedStyle(decor.host, "::before")))) continue;
         removeGlass(decor);
         decorations.delete(text);
       }
@@ -1243,9 +1285,12 @@
     return {
       sync,
       syncTyping() {
-        if (!paused && typingSurfaces.get(room)?.size) {
-          paintTypingBubbles(room, state.texture, wallpaperPlacement(state.source, state.texture));
-        }
+        schedule();
+      },
+      markDirty(nodes = []) {
+        syncDirty = true;
+        for (const node of nodes) pendingAdded.add(node);
+        if (pendingAdded.size) schedule();
       },
       pause() {
         paused = true;
@@ -1344,6 +1389,7 @@
     document.addEventListener("visibilitychange", reset);
 
     return {
+      markMovement,
       poll() {
         if (!touches.size && performance.now() >= resumeAt) refresh();
       },
@@ -1474,8 +1520,24 @@
       if (!enabled) return;
       let roomAdded = false;
       const typingRooms = new Set();
+      const changedRooms = new Map();
       for (const record of records) {
         const room = record.target.closest?.(roomSelector + "[" + typingRoom + "]");
+        if (room && record.target.closest?.(".chat-scroll-area")) {
+          const changed = [...record.addedNodes, ...record.removedNodes].some(node =>
+            node.nodeType !== 1 || !node.hasAttribute(glassOutline));
+          if (changed) {
+            if (!changedRooms.has(room)) changedRooms.set(room, []);
+            for (const node of record.addedNodes) {
+              if (node.nodeType === 1 && !node.hasAttribute(glassOutline)) {
+                changedRooms.get(room).push(node);
+              }
+            }
+          }
+          // Removed typing indicators must also release their saved styles.
+          if ([...record.removedNodes].some(node => node.nodeType === 1 &&
+              (node.matches(".typing-dot") || node.querySelector(".typing-dot")))) typingRooms.add(room);
+        }
         for (const node of record.addedNodes) {
           // Scrolling can insert many plugin-owned glass outlines in one batch.
           if (node.nodeType !== 1 || node.hasAttribute(glassOutline)) continue;
@@ -1484,6 +1546,12 @@
             typingRooms.add(room);
           }
         }
+      }
+      if (changedRooms.size) {
+        // Let native incoming-message layout and auto-scroll settle before
+        // the background wallpaper/shape scan. Never write scrollTop.
+        backgroundRefresh.markMovement();
+        for (const [room, nodes] of changedRooms) activeRooms.get(room)?.glass?.markDirty(nodes);
       }
       if (roomAdded) refresh();
       for (const room of typingRooms) {
