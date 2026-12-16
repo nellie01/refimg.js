@@ -1,10 +1,10 @@
 {
   "id": "roche-char-wallpaper-palette",
   "name": "Char 气泡随壁纸取色",
-  "version": "1.5.4",
-  "description": "优化手动翻阅聊天记录时的玻璃渲染。",
+  "version": "1.5.5",
+  "description": "底部消息留白随输入框高度调整，恢复原生滚动对齐。",
   "author": "ChatGPT",
-  "entry": "https://raw.githubusercontent.com/nellie01/refimg.js/main/roche-char-wallpaper/char-wallpaper-v1.5.4.js",
+  "entry": "https://raw.githubusercontent.com/nellie01/refimg.js/main/roche-char-wallpaper/char-wallpaper-v1.5.5.js",
   "hash": "",
   "permissions": [
     "ui"
