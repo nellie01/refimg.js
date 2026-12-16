@@ -89,7 +89,7 @@
   }
 
   const pluginId = "roche-char-wallpaper-palette";
-  const version = "1.5.3";
+  const version = "1.5.4";
   const runtimeKey = Symbol.for("roche.char-wallpaper.runtime");
   const broadcastKey = pluginId + ".enabled";
   const paletteAttribute = "data-roche-adaptive-char-palette";
@@ -1072,6 +1072,58 @@
     return decor;
   }
 
+  function createGlassFrameScheduler(render, clock = window) {
+    const scrollPaintInterval = 32;
+    const scrollQuietTime = 100;
+    let frame = null;
+    let settleTimer = null;
+    let lastPaint = -Infinity;
+    let activeScroll = false;
+    let stopped = false;
+
+    function schedule() {
+      if (stopped || frame !== null) return;
+      frame = clock.requestAnimationFrame(timestamp => {
+        frame = null;
+        if (activeScroll && timestamp - lastPaint < scrollPaintInterval) {
+          schedule();
+          return;
+        }
+        lastPaint = timestamp;
+        render();
+      });
+    }
+
+    function onScroll() {
+      if (stopped) return;
+      activeScroll = true;
+      if (settleTimer !== null) clock.clearTimeout(settleTimer);
+      settleTimer = clock.setTimeout(() => {
+        settleTimer = null;
+        activeScroll = false;
+        schedule();
+      }, scrollQuietTime);
+      schedule();
+    }
+
+    function paintNow() {
+      if (stopped) return;
+      if (frame !== null) clock.cancelAnimationFrame(frame);
+      frame = null;
+      lastPaint = clock.performance.now();
+      render();
+    }
+
+    function stop() {
+      stopped = true;
+      if (frame !== null) clock.cancelAnimationFrame(frame);
+      if (settleTimer !== null) clock.clearTimeout(settleTimer);
+      frame = settleTimer = null;
+    }
+
+    return { schedule, onScroll, paintNow, stop };
+  }
+
   function createGlassController(room, state) {
     const decorations = new Map();
     const visible = new Set();
@@ -1085,7 +1137,6 @@
     const pendingAdded = new Set();
     let previousWall = null;
     const composerLayout = { lane: null };
-    let frame = null;
     let mode = "";
     let paused = false;
     const fallbackAfter = Date.now() + 500;
@@ -1104,7 +1155,6 @@
     }
 
     function render() {
-      frame = null;
       if (paused || !room.isConnected || document.visibilityState === "hidden") return;
       // Register new message nodes without scanning the entire conversation.
       const selector = themed ? themedBubbles : originalReceived;
@@ -1197,10 +1247,10 @@
       else if (visible.size && Date.now() >= fallbackAfter) setMode("fallback");
     }
 
-    function schedule() {
-      if (paused || frame !== null) return;
-      frame = window.requestAnimationFrame(render);
-    }
+    // Let the browser scroll at its native refresh rate. Only the
+    // wallpaper sampling and glass repaint are paced while the list moves.
+    const glassFrames = createGlassFrameScheduler(render);
+    const { schedule, onScroll } = glassFrames;
 
     function scheduleLayout() {
       controlsDirty = true;
@@ -1272,15 +1322,15 @@
         }
       }
       if (immediate) {
-        if (frame !== null) window.cancelAnimationFrame(frame);
-        render();
+        glassFrames.paintNow();
       } else {
         schedule();
       }
     }
 
     room.style.setProperty(textureVariable, `url("${state.texture.url}")`);
-    room.addEventListener("scroll", schedule, { passive: true, capture: true });
+    const scrollTarget = scroll || room;
+    scrollTarget.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", scheduleLayout, { passive: true });
     return {
       sync,
@@ -1294,14 +1344,13 @@
       },
       pause() {
         paused = true;
-        if (frame !== null) window.cancelAnimationFrame(frame);
-        frame = null;
+        glassFrames.stop();
       },
       dispose() {
-        if (frame !== null) window.cancelAnimationFrame(frame);
+        glassFrames.stop();
         observer?.disconnect();
         layoutObserver?.disconnect();
-        room.removeEventListener("scroll", schedule, true);
+        scrollTarget.removeEventListener("scroll", onScroll);
         window.removeEventListener("resize", scheduleLayout);
         for (const decor of decorations.values()) removeGlass(decor);
         for (const control of controls) clearControl(control);
