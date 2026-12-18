@@ -1,4 +1,4 @@
-/* Roche 自然主动 v1.6.3
+/* Roche 自然主动 v1.6.4
  * Enhance browser Director DMs and group activity. Adaptive DM mode invokes the native generator;
  * planning and message generation share one request, without a separate planning call.
  * An opt-in Roche Cloudflare Worker applies the same pacing to continuous hosting.
@@ -6,7 +6,7 @@
 (() => {
  'use strict';
  window.RocheNaturalInitiative?.destroy?.();
- const KEY='roche.naturalInitiative.v1', CONTACT_KEY=KEY+'.contacts', GROUP_KEY=KEY+'.groups', GROUP_CHECK_KEY=KEY+'.groupChecks', CLOUD_KEY=KEY+'.cloud', VERSION='1.6.3', original=window.fetch;
+ const KEY='roche.naturalInitiative.v1', CONTACT_KEY=KEY+'.contacts', GROUP_KEY=KEY+'.groups', GROUP_CHECK_KEY=KEY+'.groupChecks', CLOUD_KEY=KEY+'.cloud', VERSION='1.6.4', original=window.fetch;
  if(typeof original!=='function'||!window.RochePlugin?.register)return;
  const defaults={enabled:true,min:25,max:110,unanswered:2,quiet:false,periods:[{start:'01:00',end:'07:00'}],realistic:false,sharing:true,cloud:false};
  let saved;try{saved=JSON.parse(localStorage.getItem(KEY)||'{}');}catch{saved={};}
@@ -441,7 +441,7 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
  function isNativeState(state){return !!state&&typeof state==='object'&&Array.isArray(state.conversations)&&Array.isArray(state.contacts)&&Array.isArray(state.personas)&&state.messages&&typeof state.messages==='object';}
  const corePath=/\/ai-core-[\w-]+\.js$/;
  const loaderPath=/\/(?:index|access-bootstrap|App|verifiedRuntime|ChatSettings)-[\w-]+\.js$/;
- const verifiedBuilds={'ai-core-q6ZJpIwE.js':['w','dZ'],'ai-core-CLmcR849.js':['w','dZ'],'ai-core-XL_vD4_9.js':['w','dZ'],'ai-core-CQV3BCOz.js':['t','dV'],'ai-core-De7sMNqT.js':['w','dZ'],'ai-core-D1y7ffXM.js':['w','dZ'],'ai-core-BdNCIbaC.js':['w','dZ']};
+ const verifiedBuilds={'ai-core-BSl8eLoR.js':['w','dZ'],'ai-core-q6ZJpIwE.js':['w','dZ'],'ai-core-CLmcR849.js':['w','dZ'],'ai-core-XL_vD4_9.js':['w','dZ'],'ai-core-CQV3BCOz.js':['t','dV'],'ai-core-De7sMNqT.js':['w','dZ'],'ai-core-D1y7ffXM.js':['w','dZ'],'ai-core-BdNCIbaC.js':['w','dZ']};
  async function beforeTimeout(task,milliseconds){
   let timer;
   try{return await Promise.race([task,new Promise(resolve=>{timer=setTimeout(()=>resolve(null),milliseconds);})]);}
@@ -475,12 +475,12 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
   return null;
  }
  async function loadBridge(force=false){
-  if(bridge)return bridge;
+  if(bridge&&(!force||bridge.state.contacts.length||bridge.state.conversations.length))return bridge;
   if(bridgePromise)return bridgePromise;
   if(!force&&Date.now()<bridgeRetryAt)return null;
   bridgePromise=(async()=>{
    const assets=observedAssets();
-   const entries=assets.filter(url=>corePath.test(new URL(url).pathname)).slice(0,3);
+   let emptyBridge=null;const entries=assets.filter(url=>corePath.test(new URL(url).pathname)).slice(0,3);
    if(!entries.length){const recovered=await beforeTimeout(findCoreFromLoaders(assets),5500);if(recovered)entries.push(recovered);}
    bridgeDetail=entries.length?'无法接入当前版本的聊天模块，点“检查接入”可重试。':'暂未找到聊天模块，点“检查接入”可重试。';
    for(let attempt=0;attempt<2;attempt++){
@@ -502,13 +502,22 @@ ${cfg.realistic?'真人模式已开启。结合角色当地时间、当前生活
     }else{
      const values=Object.keys(module).flatMap(key=>{try{return [module[key]];}catch{return [];}}),states=[...new Set(values.filter(isNativeState))],runners=[...new Set(values.filter(isNativeRunner))];
      if(states.length===1)[state]=states;
+     else{
+      const live=states.filter(item=>item.aiRequestState&&item.conversationListState&&item.activePersonaId!=null);
+      if(live.length===1)[state]=live;
+     }
      if(runners.length===1)[run]=runners;
     }
     if(!state)bridgeDetail=name+' 未识别到唯一聊天数据，请点检查接入。';
+    if(state&&active&&!state.contacts.length&&!state.conversations.length){
+     emptyBridge??={state,run,build:name};
+     if(entries.length>1||(attempt===0&&assets.some(url=>loaderPath.test(new URL(url).pathname))))continue;
+    }
     if(state&&active){bridge={state,run,build:name};bridgeDetail=(run?'已识别原生私聊接口 · ':'已读取聊天数据 · ')+name;return bridge;}
     }catch(error){bridgeDetail=new URL(entry).pathname.split('/').pop()+' 加载失败（'+(error?.name||'未知错误')+'），请点检查接入。';}
    }
-   return null;
+   if(active&&emptyBridge)return bridge=emptyBridge;
+   return bridge;
   })();
   try{return await bridgePromise;}finally{bridgePromise=null;bridgeRetryAt=Date.now()+3000;}
  }
