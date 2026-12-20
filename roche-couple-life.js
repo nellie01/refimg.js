@@ -1,7 +1,7 @@
-/* Roche 二人生活 v1.3.0 – shared calendar and unsent letters. */
+/* Roche 二人生活 v1.4.0 – shared calendar and unsent letters. */
 (() => {
   'use strict';
-  const VERSION = '1.3.0';
+  const VERSION = '1.4.0';
   if (!window.RochePlugin?.register) return;
   window.RocheCoupleLife?.destroy?.();
   const views = new Set();
@@ -184,31 +184,74 @@
 
 @media(max-width:350px){.cl-envelope-art{right:10px;width:64px}.cl-envelope-art .postal-image{width:42px;height:58px}.cl-envelope-art.sealed-art{width:52px;right:11px}.cl-envelope-art .seal-image{width:45px;height:45px}.cl-envelope strong,.cl-envelope p{max-width:calc(100% - 69px)}}
   `;
-  function config() {
-    let sync = {};
-    try { sync=JSON.parse(localStorage.getItem('noir_cloud_sync_config') || '{}'); } catch {}
-    const url = (sync.provider==='cloudflare_d1' ? sync.cloudflareD1Url : sync.backendUrl) || sync.serverUrl;
-    const token = (sync.provider==='cloudflare_d1' ? sync.cloudflareD1Token : sync.backendToken) || sync.syncToken;
-    if (!sync.enabled || sync.provider==='supabase' || !url || !token) throw Error('请先开启 Cloudflare D1 云同步并配置访问令牌。');
-    const address = new URL(url);
-    if (address.protocol!=='https:') throw Error('云端地址需要使用 HTTPS。');
-    const notify = localStorage.getItem('noir_webpush_backend_url');
-    if (notify && new URL(notify).origin!==address.origin) throw Error('请使用与通知后端相同的 Cloudflare 地址。');
-    return {url:address.origin+'/api/couple-life',token:String(token).trim()};
-  }
-  async function api(action, payload={}) {
-    const {url,token}=config();
-    const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
-      body:JSON.stringify({action,...payload}),redirect:'error',signal:globalThis.AbortSignal?.timeout?.(65000)});
-    if (response.status===404) {
-      let detail;try {detail=await response.json();}catch{}
-      throw Error(detail?.error && detail.error!=='Not found'?detail.error:'Cloudflare 尚未安装二人生活后端。');
+  const nextCheck=()=>Date.now()+Math.round((6+Math.random()*6)*3600000);
+  async function pairsLocal(){
+    const host=window.Roche;
+    if(!host?.conversation?.list||!host.persona?.getUserPersonaForConversation)throw Error('未找到 Roche 私聊接口，请重新打开小手机。');
+    const pairs=[];
+    for(const c of await host.conversation.list({isGroup:false})){
+      if(c.isGroup||c.type==='group'||!c.id)continue;
+      const user=await host.persona.getUserPersonaForConversation(c.id);
+      if(user?.id)pairs.push({conversationId:c.id,personaId:user.id,name:c.name||c.displayName,personaName:user.name||'我',contactId:c.contactId||c.id});
     }
-    let data;try {data=await response.json();}catch{throw Error('后台返回了无法识别的数据。');}
-    if (!response.ok||!data.success) throw Error(data.error||'连接失败 (HTTP '+response.status+')');
-    return data;
+    return pairs;
   }
-  const statusLabel = {pending:'等待你的答复',accepted:'已确认',declined:'已婉拒',cancelled:'已取消',completed:'已完成'};
+  async function api(action,p={}){
+    if(action==='list')return {pairs:await pairsLocal()};
+    const key='roche.couple-life.local.v1.'+JSON.stringify([p.conversationId,p.personaId]);
+    const read=()=>JSON.parse(localStorage.getItem(key)||'null')||{events:[],mail:[],calendar:false,letters:false,sealedHours:0};
+    const save=s=>{try{localStorage.setItem(key,JSON.stringify(s))}catch{throw Error('本机保存失败，请检查可用空间。')}};
+    let s=read();
+    const now=Date.now(), uid=()=>crypto.randomUUID();
+    if(action==='settings'){
+      s.calendar=p.calendar;s.letters=p.letters;s.sealedHours=p.sealedHours;
+      s.nextAt=s.calendar||s.letters?s.nextAt||nextCheck():0;
+      save(s);
+    }else if(action==='add'){
+      if(!p.title.trim())throw Error('请填写日程名称。');
+      const at=Date.parse(p.start);
+      s.events.push({id:uid(),title:p.title,at,endAt:at+p.duration*60000,place:p.place,note:p.note,status:'accepted',author:'me'});save(s);
+    }else if(action==='event'){
+      const e=s.events.find(x=>x.id===p.id);
+      if(e)e.status=p.status;save(s);
+    }else if(action==='letter'){
+      const l=s.mail.find(x=>x.id===p.id);
+      if(l&&l.unlockAt<=now){if(p.read)l.read=true;if(typeof p.favorite==='boolean')l.favorite=p.favorite;save(s)}
+    }else if((s.calendar||s.letters)&&(action==='generate'||(action==='state'&&document.visibilityState==='visible'&&s.nextAt&&s.nextAt<=now))){
+      if(!s.runningUntil||s.runningUntil<=now){
+        s.runningUntil=now+125000;s.nextAt=nextCheck();save(s);
+        const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),120000);
+        try{
+          const pair=(await pairsLocal()).find(x=>x.conversationId===p.conversationId&&x.personaId===p.personaId);
+          if(!pair)throw Error('当前面具已变化，请重新打开插件。');
+          const char=await window.Roche.character.get(pair.contactId);
+          const prompt=['你是'+pair.name+'，对方叫'+pair.personaName+'。依据人设和已有安排自然判断，避免重复。只输出一个 JSON 对象。可保持安静 {"kind":"quiet"}。',
+            s.letters?'可写未寄出的私人信件 {"kind":"letter","title":"标题","situation":"写信时的情景","body":"信件正文"}。':'',
+            s.calendar?'可邀请对方约会、旅行或日常活动 {"kind":"event","title":"名称","start":"未来的带时区ISO时间","place":"地点","note":"邀请语","duration":60}，时长单位分钟。':'',
+            '当前时间 '+new Date().toString(),'角色资料 '+String(char?.persona||char?.description||char?.bio||'').slice(0,4000),
+            '近期安排 '+JSON.stringify(s.events.filter(e=>e.at>now&&['accepted','pending'].includes(e.status)).slice(-10).map(e=>[e.title,new Date(e.at).toISOString()])),
+            '近期信件标题 '+JSON.stringify(s.mail.slice(-5).map(l=>l.title))].join('\n');
+          const r=await window.Roche.ai.chat({prompt,stream:false,signal:abort.signal});
+          const raw=r.text||r.content?.[0]?.text||r.candidates?.[0]?.content?.parts?.[0]?.text||r.choices?.[0]?.message?.content||'';
+          let item;try{item=JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi,''))}catch{throw Error('模型未返回有效的信件或日程格式。')}
+          s=read();if(s.runningUntil!==now+125000)return {state:s};
+          const text=x=>typeof x==='string'?x.trim().slice(0,6000):'';
+          if(item?.kind==='letter'&&s.letters&&text(item.body)){
+            s.mail.push({id:uid(),title:text(item.title)||'未寄出的信',body:text(item.body),situation:text(item.situation),createdAt:now,unlockAt:now+s.sealedHours*3600000});s.lastResult='角色留下了一封信。';
+          }else if(item?.kind==='event'&&s.calendar&&text(item.title)&&Date.parse(item.start)>Date.now()){
+            const at=Date.parse(item.start),endAt=at+Math.min(10080,Math.max(15,Number(item.duration)||60))*60000;
+            if(s.events.some(e=>['accepted','pending'].includes(e.status)&&at<e.endAt&&endAt>e.at))s.lastResult='时间冲突，未新增邀请。';
+            else{s.events.push({id:uid(),title:text(item.title),note:text(item.note),place:text(item.place),at,endAt,author:'char',status:'pending'});s.lastResult='收到一份邀请。'}
+          }else s.lastResult=item?.kind==='quiet'?'这次选择保持安静。':'没有可保存的内容，请检查模型输出。';
+        }catch(err){s=read();s.lastResult=err.name==='AbortError'?'模型请求超时。':'判断失败，请检查主模型和当前面具。'}
+        finally{clearTimeout(timer)}
+        if(s.runningUntil===now+125000){s.runningUntil=0;s.lastAt=Date.now();save(s)}
+      }
+    }
+    s.zone=Intl.DateTimeFormat().resolvedOptions().timeZone;s.busy=s.runningUntil>Date.now();
+    s.mail=s.mail.map(l=>l.unlockAt>Date.now()?{...l,sealed:true,title:'尚未拆封的信',body:'',situation:''}:l);
+    return {state:s};
+  }
   function mount(element,tab) {
     const today=new Date();
     const view={element,tab,pairs:[],selected:'',state:null,year:today.getFullYear(),month:today.getMonth(),day:dateKey(today),
@@ -237,7 +280,7 @@
       const p=pair();if(!p||view.busy)return;
       view.busy=true;view.error='';view.epoch++;
       render();
-      try{const r=await api(action,{conversationId:p.conversationId,personaId:p.personaId,...data});if(!view.dead){view.state=r.state;if(close)view.sheet='';for(const other of views)if(other!==view)other.refresh?.();}}
+      try{const r=await api(action,{conversationId:p.conversationId,personaId:p.personaId,...data});if(!view.dead){view.state=r.state;if(action==="add"){view.day=dateKey(data.start);view.month=new Date(data.start).getMonth();view.year=new Date(data.start).getFullYear()}if(close)view.sheet='';for(const other of views)if(other!==view)other.refresh?.();}}
       catch(e){if(!view.dead)view.error=e.message;}
       finally{view.busy=false;if(!view.dead)render();}
     }
@@ -283,7 +326,7 @@
     }
     function settings() {
       const s=view.state;
-      return '<section class="cl-sheet"><header><h2>二人生活设置</h2><button class="cl-icon" aria-label="关闭" data-action="close">'+icon('close')+'</button></header><form data-form="settings"><label class="cl-setting-row">角色自主安排日历<input type="checkbox" name="calendar" '+(s.calendar?'checked':'')+'></label><label class="cl-setting-row">角色偶尔写信<input type="checkbox" name="letters" '+(s.letters?'checked':'')+'></label><label>新信件的拆封时间<select name="sealedHours">'+[[0,'收到即可读'],[6,'6 小时后'],[24,'1 天后'],[72,'3 天后'],[168,'7 天后']].map(([v,t])=>'<option value="'+v+'" '+(s.sealedHours===v?'selected':'')+'>'+t+'</option>').join('')+'</select></label><p class="cl-sub">后台大约每 6–12 小时给一次自主判断机会，可能保持安静。使用该私聊的持续托管模型。手动判断也会调用模型。</p><button class="cl-button wide" type="submit">保存设置</button></form><hr class="cl-divider">'+button('让角色现在判断一次','generate','outline wide',(!s.calendar&&!s.letters?'disabled':''))+'<p class="cl-sub">'+esc(s.lastResult||'暂无检查记录。')+'</p></section>';
+      return '<section class="cl-sheet"><header><h2>二人生活设置</h2><button class="cl-icon" aria-label="关闭" data-action="close">'+icon('close')+'</button></header><form data-form="settings"><label class="cl-setting-row">角色自主安排日历<input type="checkbox" name="calendar" '+(s.calendar?'checked':'')+'></label><label class="cl-setting-row">角色偶尔写信<input type="checkbox" name="letters" '+(s.letters?'checked':'')+'></label><label>新信件的拆封时间<select name="sealedHours">'+[[0,'收到即可读'],[6,'6 小时后'],[24,'1 天后'],[72,'3 天后'],[168,'7 天后']].map(([v,t])=>'<option value="'+v+'" '+(s.sealedHours===v?'selected':'')+'>'+t+'</option>').join('')+'</select></label><p class="cl-sub">日历和信件仅保存在本机，清除网站数据会丢失。开启后每 6–12 小时到期，打开任一二人生活页面时为当前组合判断一次。自动和手动判断都会向 Roche 主模型发送双方名字、角色资料、近期日程名称与时间及信件标题，可能计费。</p><button class="cl-button wide" type="submit">保存设置</button></form><hr class="cl-divider">'+button('让角色现在判断一次','generate','outline wide',(!s.calendar&&!s.letters?'disabled':''))+'<p class="cl-sub">'+esc(s.lastResult||'暂无检查记录。')+'</p></section>';
     }
     function addSheet() {
       const current=new Date(), time=view.day===dateKey(current)?pad(current.getHours())+':'+pad(current.getMinutes()):'19:00';
@@ -294,10 +337,10 @@
       const p=pair(),s=view.state;
       view.main.innerHTML='<header class="cl-top"><div><h1>'+(tab==='letters'?'未寄出的信':'共享日历')+'</h1><div class="cl-sub">二人生活</div></div><button class="cl-icon" aria-label="设置" data-action="settings" '+(!s||view.busy?'disabled':'')+'>'+icon('gear')+'</button></header>'+
       (view.pairs.length?'<div class="cl-account"><div class="cl-avatars" aria-hidden="true"><div class="cl-avatar">'+esc((p?.name||'·').slice(0,1))+'</div><div class="cl-avatar self">'+esc((p?.personaName||'·').slice(0,1))+'</div></div><div class="cl-select-wrap"><select aria-label="选择联系人和面具" data-pair '+(view.busy?'disabled':'')+'>'+view.pairs.map(c=>'<option value="'+esc(pairKey(c))+'" '+(pairKey(c)===view.selected?'selected':'')+'>'+esc(c.name)+' · '+esc(c.personaName)+'</option>').join('')+'</select><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div></div>':'')+
-      (s?'<div class="cl-statusbar"><div class="cl-status '+(!(tab==='letters'?s.letters:s.calendar)?'off':'')+'">'+(view.busy?'正在处理…':s.busy?'角色正在判断…':(tab==='letters'?s.letters:s.calendar)?'云端已开启'+(s.nextAt?' · 下次约 '+esc(format(s.nextAt,s.zone)):''):'自主功能暂未开启')+'</div></div>':'')+
+      (s?'<div class="cl-statusbar"><div class="cl-status '+(!(tab==='letters'?s.letters:s.calendar)?'off':'')+'">'+(view.busy?'正在处理…':s.busy?'角色正在判断…':(tab==='letters'?s.letters:s.calendar)?'本机已开启'+(s.nextAt?' · 下次约 '+esc(format(s.nextAt,s.zone)):''):'仅存本机 · 自主功能未开启')+'</div></div>':'')+
       (s?.lastAt&&s.lastResult?'<div class="cl-status-detail" role="status">上次判断 '+esc(format(s.lastAt,s.zone))+' · '+esc(s.lastResult)+'</div>':'')+
       (view.error?'<div class="cl-error" role="status">'+esc(view.error)+'</div>':'')+
-      (view.loading?'<div class="cl-loading">正在读取二人生活…</div>':!s?'<div class="cl-empty">'+(view.pairs.length?'暂时无法读取该会话。':'请先同步已存在的私聊和面具。')+'</div>'+button('重新连接','reload','outline wide'):
+      (view.loading?'<div class="cl-loading">正在读取二人生活…</div>':!s?(view.error?'':'<div class="cl-empty">'+(view.pairs.length?'暂时无法读取该会话。':'请先在 Roche 中创建私聊并选择面具。')+'</div>')+button('重新读取','reload','outline wide'):
        (view.sheet==='settings'?settings():view.sheet==='add'?addSheet():tab==='letters'?letters():calendar()));
     }
     root.onchange=e=>{
