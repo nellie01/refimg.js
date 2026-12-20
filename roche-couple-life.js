@@ -1,7 +1,7 @@
-/* Roche 二人生活 v1.4.2 – shared calendar and unsent letters. */
+/* Roche 二人生活 v1.5.0 – shared calendar and unsent letters. */
 (() => {
   'use strict';
-  const VERSION = '1.4.2';
+  const VERSION = '1.5.0';
   if (!window.RochePlugin?.register) return;
   window.RocheCoupleLife?.destroy?.();
   const views = new Set();
@@ -193,88 +193,41 @@
   function asPair(c,user){
     return {conversationId:c.id,personaId:user.id,name:c.name||c.displayName||String(c.id),personaName:user.name||'我',contactId:c.contactId||c.id};
   }
-  async function loadedPairs(){
-    const urls=performance.getEntriesByType('resource').map(x=>x.name).filter(x=>{
-      const u=new URL(x);return u.origin===location.origin&&/\/assets\/ai-core-[\w-]+\.js$/.test(u.pathname)
+  let live;
+  const savedKey='roche.couple-life.selected';
+  async function currentStore(){
+    if(live)return live;
+    const resource=performance.getEntriesByType('resource').reverse().find(x=>{
+      const u=new URL(x.name);return u.origin===location.origin&&/\/assets\/ai-core-[\w-]+\.js$/.test(u.pathname)
     });
-    for(const url of [...new Set(urls)].reverse()){
-      const mod=await import(url);
-      const state=Object.values(mod).find(v=>Array.isArray(v?.conversations)&&Array.isArray(v.contacts)&&Array.isArray(v.personas)&&v.messages);
-      if(!state)continue;
-      const result=[];
-      for(const c of state.conversations){
-        if(c.isGroup||!['dm','direct'].includes(c.type))continue;
-        const char=state.contacts.find(x=>String(x.id)===String(c.contactId||c.id));
-        const user=state.personas.find(x=>String(x.id)===String(c.localSettings?.myActivePersonaId||c.myActivePersonaId||state.activePersonaId));
-        if(char&&user?.id)result.push(asPair({id:c.id,name:char.name,contactId:char.id},user));
-      }
-      if(result.length)return result;
-    }
-    throw Error('私聊尚未就绪');
+    if(!resource)return null;
+    const mod=await import(resource.name);
+    live=Object.values(mod).find(x=>x?.aiRequestState&&Array.isArray(x.conversations)&&Array.isArray(x.contacts)&&Array.isArray(x.personas));
+    return live;
   }
-  function localIndex(){
-    return new Promise((resolve,reject)=>{
-      const req=indexedDB.open('Roche_db');
-      const fail=()=>reject(Error('本机私聊索引暂不可用'));
-      req.onupgradeneeded=()=>{req.transaction.abort();fail()};
-      req.onerror=req.onblocked=fail;
-      req.onsuccess=()=>{
-        const db=req.result;
-        try{
-          const names=['conversations','contacts','personas'];
-          const tx=db.transaction(names,'readonly');
-          const [chats,contacts,personas]=names.map(n=>tx.objectStore(n).getAll());
-          tx.onabort=tx.onerror=fail;
-          tx.oncomplete=()=>{
-            try{
-              const byId=rows=>new Map(rows.map(x=>[String(x.id),x]));
-              const people=byId(contacts.result),users=byId(personas.result);
-              const active=localStorage.getItem('noir_active_persona_id')||'p1';
-              const pairs=[];
-              for(const c of chats.result){
-                if(!c?.id||c.isGroup||c.type==='group'||(c.type&&!['direct','dm','private','single'].includes(c.type)))continue;
-                const char=people.get(String(c.contactId||c.id));
-                const user=users.get(String(c.localSettings?.myActivePersonaId||c.myActivePersonaId||active));
-                if(char&&!char.isGroup&&user?.id)pairs.push(asPair({id:c.id,name:char.name||c.name,contactId:char.id},user));
-              }
-              resolve(pairs);
-            }catch{fail()}
-          };
-        }catch{fail()}finally{db.close()}
-      };
-    });
+  const dm=c=>c?.id!=null&&!c.isGroup&&(!c.type||['direct','dm','private','single'].includes(c.type));
+  const findId=(items,id)=>items.find(x=>String(x.id)===String(id));
+  async function one(id,store){
+    const c=store?findId(store.conversations,id):await window.Roche.conversation.get(id);
+    if(!dm(c))throw Error('请选择已有私聊的角色。');
+    const contactId=c.contactId||c.id;
+    const user=store?findId(store.personas,c.localSettings?.myActivePersonaId||c.myActivePersonaId||store.activePersonaId):
+      c.userPersona||await window.Roche.persona.getUserPersonaForConversation(c.id);
+    const char=store?findId(store.contacts,contactId):c;
+    if(!user?.id||!char||char.isGroup)throw Error('该私聊没有匹配的角色或面具。');
+    return asPair({id:c.id,contactId,name:char.name||c.name},user);
   }
-  async function pairsLocal(){
-    if(typeof indexedDB!=='undefined'){
-      try{
-        const items=await limited(localIndex(),3500,'本机读取超时');
-        if(items.length)return items;
-      }catch{}
+  const getStore=()=>limited(currentStore(),900,'').catch(()=>null);
+  async function choices(){
+    const store=await getStore();
+    if(store){
+      const names=new Map(store.contacts.map(x=>[String(x.id),x.name]));
+      return store.conversations.filter(dm).map(c=>({id:c.id,name:names.get(String(c.contactId||c.id))||c.name||String(c.id)}));
     }
-    return hostPairs();
-  }
-  async function hostPairs(){
-    const host=window.Roche;
-    try{
-      const rows=await limited(host.conversation.list({isGroup:false}),4500,'私聊列表读取超时');
-      const chats=rows.filter(c=>c.id&&!c.isGroup&&c.type!=='group');
-      const pairs=await Promise.all(chats.map(async c=>{
-        if(c.userPersona?.id)return asPair(c,c.userPersona);
-        if(c.userPersonaId)return asPair(c,{id:c.userPersonaId});
-        try{
-          const u=await limited(host.persona.getUserPersonaForConversation(c.id),1800,'面具读取超时');
-          return u?.id?asPair(c,u):null;
-        }catch{return null}
-      }));
-      if(pairs.some(Boolean)||!chats.length)return pairs.filter(Boolean);
-      throw Error('未读取到私聊面具');
-    }catch(e){
-      try{return await limited(loadedPairs(),2000,'本机读取超时')}
-      catch{throw Error('未能读取本机私聊或面具，请打开一次私聊后点重新读取。')}
-    }
+    const rows=await window.Roche.character.list();
+    return rows.filter(x=>!x.isGroup&&x.type!=='group').map(x=>({id:x.id,name:x.name||String(x.id)}));
   }
   async function api(action,p={}){
-    if(action==='list')return {pairs:await pairsLocal()};
     const key='roche.couple-life.local.v1.'+JSON.stringify([p.conversationId,p.personaId]);
     const read=()=>JSON.parse(localStorage.getItem(key)||'null')||{events:[],mail:[],calendar:false,letters:false,sealedHours:0};
     const save=s=>{try{localStorage.setItem(key,JSON.stringify(s))}catch{throw Error('本机保存失败，请检查可用空间。')}};
@@ -299,9 +252,10 @@
         s.runningUntil=now+125000;s.nextAt=nextCheck();save(s);
         const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),120000);
         try{
-          const pair=(await pairsLocal()).find(x=>x.conversationId===p.conversationId&&x.personaId===p.personaId);
-          if(!pair)throw Error('当前面具已变化，请重新打开插件。');
-          const char=await window.Roche.character.get(pair.contactId);
+          const store=await getStore();
+          const pair=await limited(one(p.conversationId,store),3000,'角色读取超时');
+          if(String(pair.personaId)!==String(p.personaId))throw Error('面具已切换');
+          const char=store?findId(store.contacts,pair.contactId):await limited(window.Roche.character.get(pair.contactId),3000,'角色读取超时');
           const prompt=['你是'+pair.name+'，对方叫'+pair.personaName+'。依据人设和已有安排自然判断，避免重复。只输出一个 JSON 对象。可保持安静 {"kind":"quiet"}。',
             s.letters?'可写未寄出的私人信件 {"kind":"letter","title":"标题","situation":"写信时的情景","body":"信件正文"}。':'',
             s.calendar?'可邀请对方约会、旅行或日常活动 {"kind":"event","title":"名称","start":"未来的带时区ISO时间","place":"地点","note":"邀请语","duration":60}，时长单位分钟。':'',
@@ -339,20 +293,54 @@
     const pairKey=p=>JSON.stringify([p.conversationId,p.personaId]);
     const pair=()=>view.pairs.find(p=>pairKey(p)===view.selected);
     const refreshState=async(check=false)=>{
-      if(view.dead||view.busy||view.sheet||!pair())return;
+      if(view.dead||view.busy||view.sheet||view.options||!pair())return;
       const ticket=++view.epoch,p=pair();
       try{const r=await api(check?'tick':'state',{conversationId:p.conversationId,personaId:p.personaId});if(view.dead||ticket!==view.epoch)return;view.state=r.state;view.error='';if(!check&&r.state.nextAt&&r.state.nextAt<=Date.now()&&!r.state.busy)queueMicrotask(()=>refreshState(true));}
       catch(e){if(view.dead||ticket!==view.epoch)return;view.error=e.message;}
       if(!view.dead&&ticket===view.epoch)render();
     };
-    const load=async()=>{
-      if(view.dead)return;view.loading=true;view.error='';render();try{
-        const r=await limited(api('list'),8000,'本机读取超时，请点重新读取。');if(view.dead)return;view.pairs=r.pairs;
-        const saved=localStorage.getItem('roche.couple-life.selected');
-        view.selected=view.pairs.some(p=>pairKey(p)===saved)?saved:view.pairs[0]?pairKey(view.pairs[0]):'';
-        view.error='';view.loading=false;await refreshState();
-      }catch(e){view.error=e.message;view.loading=false;}if(!view.dead)render();
-    };
+
+  let seq=0;
+  async function load(id){
+    const ticket=++seq;
+    try{
+      const store=await getStore();
+      if(view.dead||ticket!==seq)return;
+      if(id==null){
+        let saved;try{saved=JSON.parse(localStorage.getItem(savedKey)||'null')?.[0]}catch{}
+        const active=store?.aiRequestState.activeConversationId??store?.notificationState?.activeChatId;
+        id=active!=null&&dm(findId(store.conversations,active))?active:saved;
+        if(id==null&&store){
+          let latest=-1;
+          for(const c of store.conversations)if(dm(c)){
+            const raw=c.lastMessage?.timestamp??c.lastMessageTime??c.updatedAt??c.timestamp;
+            const t=Number(raw)||Date.parse(raw);
+            if(t>latest){latest=t;id=c.id}
+          }
+        }
+      }
+      if(id==null){view.loading=false;render();return}
+      const p=await limited(one(id,store),2400,'读取当前角色超时，请切换角色。');
+      if(view.dead||ticket!==seq)return;
+      view.epoch++;view.pairs=[p];view.selected=pairKey(p);view.state=null;view.letterId='';view.sheet='';view.favorites=false;
+      view.loading=false;view.error='';view.options=null;
+      try{localStorage.setItem(savedKey,view.selected)}catch{}
+      await refreshState();
+    }catch(e){if(!view.dead&&ticket===seq){view.loading=false;view.error=e.message||'请手动选择角色';render()}}
+  }
+  async function choose(){
+    clearTimeout(firstLoad);
+    const ticket=++seq;view.loading=false;view.error='';
+    if(view.options){view.options=null;render();return}
+    view.options=[];render();
+    try{
+      const rows=await limited(choices(),3500,'读取候选名单超时，请重试。');
+      if(view.dead||ticket!==seq)return;
+      if(!rows.length)throw Error('暂无私聊可选。');
+      view.options=rows;
+    }catch(e){if(view.dead||ticket!==seq)return;view.error=e.message;view.options=null}
+    render();
+  }
     async function mutate(action, data, close=true) {
       const p=pair();if(!p||view.busy)return;
       view.busy=true;view.error='';view.epoch++;
@@ -413,19 +401,19 @@
       if(view.dead)return;
       const p=pair(),s=view.state;
       view.main.innerHTML='<header class="cl-top"><div><h1>'+(tab==='letters'?'未寄出的信':'共享日历')+'</h1><div class="cl-sub">二人生活</div></div><button class="cl-icon" aria-label="设置" data-action="settings" '+(!s||view.busy?'disabled':'')+'>'+icon('gear')+'</button></header>'+
-      (view.pairs.length?'<div class="cl-account"><div class="cl-avatars" aria-hidden="true"><div class="cl-avatar">'+esc((p?.name||'·').slice(0,1))+'</div><div class="cl-avatar self">'+esc((p?.personaName||'·').slice(0,1))+'</div></div><div class="cl-select-wrap"><select aria-label="选择联系人和面具" data-pair '+(view.busy?'disabled':'')+'>'+view.pairs.map(c=>'<option value="'+esc(pairKey(c))+'" '+(pairKey(c)===view.selected?'selected':'')+'>'+esc(c.name)+' · '+esc(c.personaName)+'</option>').join('')+'</select><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div></div>':'')+
+
+      '<div class="cl-account"><strong style="flex:1">'+esc(p?p.name+' · '+p.personaName:'选择私聊角色')+'</strong>'+button(view.options?'收起':'切换角色','choose','small',view.busy||view.sheet?'disabled':'')+'</div>'+
+      (view.options?'<div class="cl-select-wrap"><select style="width:100%;padding:10px" aria-label="切换角色" data-pair><option value="">'+(view.options.length?'请选择角色':'读取候选名单…')+'</option>'+view.options.map((x,i)=>'<option value="'+i+'">'+esc(x.name)+'</option>').join('')+'</select></div>':'')+
       (s?'<div class="cl-statusbar"><div class="cl-status '+(!(tab==='letters'?s.letters:s.calendar)?'off':'')+'">'+(view.busy?'正在处理…':s.busy?'角色正在判断…':(tab==='letters'?s.letters:s.calendar)?'本机已开启'+(s.nextAt?' · 下次约 '+esc(format(s.nextAt,s.zone)):''):'仅存本机 · 自主功能未开启')+'</div></div>':'')+
       (s?.lastAt&&s.lastResult?'<div class="cl-status-detail" role="status">上次判断 '+esc(format(s.lastAt,s.zone))+' · '+esc(s.lastResult)+'</div>':'')+
       (view.error?'<div class="cl-error" role="status">'+esc(view.error)+'</div>':'')+
-      (!s?('<div class="cl-sub" role="status">'+(view.loading?'正在匹配联系人 · 1.4.2':view.error?'尚未选择联系人':'没有找到匹配的私聊和面具。')+'</div>'+
-       (view.loading?'':button('重新读取','reload','outline wide'))+
+      (!s?(
        (tab==='calendar'?calendar():'<div class="cl-empty">匹配联系人后显示对应信件。</div>')):
        (view.sheet==='settings'?settings():view.sheet==='add'?addSheet():tab==='letters'?letters():calendar()));
     }
     root.onchange=e=>{
       if(e.target.matches('[data-pair]')){
-        view.selected=e.target.value;localStorage.setItem('roche.couple-life.selected',view.selected);
-        view.state=null;view.letterId='';view.sheet='';view.error='';render();refreshState();
+        if(e.target.value!==''){const row=view.options?.[Number(e.target.value)];if(row)load(row.id)}
       }
     };
     root.onsubmit=e=>{
@@ -439,10 +427,10 @@
       }
     };
     root.onclick=e=>{
-      const b=e.target.closest('button');if(!b||b.disabled||view.busy)return;
+      const b=e.target.closest('button');if(!b||b.disabled)return;if(view.busy&&!b.dataset.day&&!['prev','next','today'].includes(b.dataset.action))return;
       if(b.dataset.day){view.day=b.dataset.day;const [year,month]=view.day.split('-').map(Number);view.year=year;view.month=month-1;render();return;}
       const a=b.dataset.action;
-      if(a==='reload'){load();return;}
+      if(a==='choose'){choose();return;}
       if(a==='settings'||a==='add'){view.sheet=a;render();return;}
       if(a==='close'){view.sheet='';render();return;}
       if(a==='prev'||a==='next'){const d=new Date(view.year,view.month+(a==='prev'?-1:1),1);view.year=d.getFullYear();view.month=d.getMonth();view.day=dateKey(d);render();return;}
