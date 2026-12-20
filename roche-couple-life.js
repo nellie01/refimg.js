@@ -1,7 +1,7 @@
-/* Roche 二人生活 v1.4.0 – shared calendar and unsent letters. */
+/* Roche 二人生活 v1.4.1 – shared calendar and unsent letters. */
 (() => {
   'use strict';
-  const VERSION = '1.4.0';
+  const VERSION = '1.4.1';
   if (!window.RochePlugin?.register) return;
   window.RocheCoupleLife?.destroy?.();
   const views = new Set();
@@ -185,16 +185,52 @@
 @media(max-width:350px){.cl-envelope-art{right:10px;width:64px}.cl-envelope-art .postal-image{width:42px;height:58px}.cl-envelope-art.sealed-art{width:52px;right:11px}.cl-envelope-art .seal-image{width:45px;height:45px}.cl-envelope strong,.cl-envelope p{max-width:calc(100% - 69px)}}
   `;
   const nextCheck=()=>Date.now()+Math.round((6+Math.random()*6)*3600000);
+  async function limited(job,ms,message){
+    let timer;
+    try{return await Promise.race([job,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(message)),ms)})])}
+    finally{clearTimeout(timer)}
+  }
+  function asPair(c,user){
+    return {conversationId:c.id,personaId:user.id,name:c.name||c.displayName||String(c.id),personaName:user.name||'我',contactId:c.contactId||c.id};
+  }
+  async function loadedPairs(){
+    const urls=performance.getEntriesByType('resource').map(x=>x.name).filter(x=>{
+      const u=new URL(x);return u.origin===location.origin&&/\/assets\/ai-core-[\w-]+\.js$/.test(u.pathname)
+    });
+    for(const url of [...new Set(urls)].reverse()){
+      const mod=await import(url);
+      const state=Object.values(mod).find(v=>Array.isArray(v?.conversations)&&Array.isArray(v.contacts)&&Array.isArray(v.personas)&&v.messages);
+      if(!state)continue;
+      const result=[];
+      for(const c of state.conversations){
+        if(c.isGroup||!['dm','direct'].includes(c.type))continue;
+        const char=state.contacts.find(x=>String(x.id)===String(c.contactId||c.id));
+        const user=state.personas.find(x=>String(x.id)===String(c.localSettings?.myActivePersonaId||c.myActivePersonaId||state.activePersonaId));
+        if(char&&user?.id)result.push(asPair({id:c.id,name:char.name,contactId:char.id},user));
+      }
+      if(result.length)return result;
+    }
+    throw Error('私聊尚未就绪');
+  }
   async function pairsLocal(){
     const host=window.Roche;
-    if(!host?.conversation?.list||!host.persona?.getUserPersonaForConversation)throw Error('未找到 Roche 私聊接口，请重新打开小手机。');
-    const pairs=[];
-    for(const c of await host.conversation.list({isGroup:false})){
-      if(c.isGroup||c.type==='group'||!c.id)continue;
-      const user=await host.persona.getUserPersonaForConversation(c.id);
-      if(user?.id)pairs.push({conversationId:c.id,personaId:user.id,name:c.name||c.displayName,personaName:user.name||'我',contactId:c.contactId||c.id});
+    try{
+      const rows=await limited(host.conversation.list({isGroup:false}),4500,'私聊列表读取超时');
+      const chats=rows.filter(c=>c.id&&!c.isGroup&&c.type!=='group');
+      const pairs=await Promise.all(chats.map(async c=>{
+        if(c.userPersona?.id)return asPair(c,c.userPersona);
+        if(c.userPersonaId)return asPair(c,{id:c.userPersonaId});
+        try{
+          const u=await limited(host.persona.getUserPersonaForConversation(c.id),1800,'面具读取超时');
+          return u?.id?asPair(c,u):null;
+        }catch{return null}
+      }));
+      if(pairs.some(Boolean)||!chats.length)return pairs.filter(Boolean);
+      throw Error('未读取到私聊面具');
+    }catch(e){
+      try{return await limited(loadedPairs(),2000,'本机读取超时')}
+      catch{throw Error('未能读取本机私聊或面具，请打开一次私聊后点重新读取。')}
     }
-    return pairs;
   }
   async function api(action,p={}){
     if(action==='list')return {pairs:await pairsLocal()};
@@ -217,7 +253,7 @@
     }else if(action==='letter'){
       const l=s.mail.find(x=>x.id===p.id);
       if(l&&l.unlockAt<=now){if(p.read)l.read=true;if(typeof p.favorite==='boolean')l.favorite=p.favorite;save(s)}
-    }else if((s.calendar||s.letters)&&(action==='generate'||(action==='state'&&document.visibilityState==='visible'&&s.nextAt&&s.nextAt<=now))){
+    }else if((s.calendar||s.letters)&&(action==='generate'||(action==='tick'&&document.visibilityState==='visible'&&s.nextAt&&s.nextAt<=now))){
       if(!s.runningUntil||s.runningUntil<=now){
         s.runningUntil=now+125000;s.nextAt=nextCheck();save(s);
         const abort=new AbortController(),timer=setTimeout(()=>abort.abort(),120000);
@@ -261,10 +297,10 @@
     element.replaceChildren(root);view.main=root.querySelector('main');
     const pairKey=p=>JSON.stringify([p.conversationId,p.personaId]);
     const pair=()=>view.pairs.find(p=>pairKey(p)===view.selected);
-    const refreshState=async()=>{
+    const refreshState=async(check=false)=>{
       if(view.dead||view.busy||view.sheet||!pair())return;
       const ticket=++view.epoch,p=pair();
-      try{const r=await api('state',{conversationId:p.conversationId,personaId:p.personaId});if(view.dead||ticket!==view.epoch)return;view.state=r.state;view.error='';}
+      try{const r=await api(check?'tick':'state',{conversationId:p.conversationId,personaId:p.personaId});if(view.dead||ticket!==view.epoch)return;view.state=r.state;view.error='';if(!check&&r.state.nextAt&&r.state.nextAt<=Date.now()&&!r.state.busy)queueMicrotask(()=>refreshState(true));}
       catch(e){if(view.dead||ticket!==view.epoch)return;view.error=e.message;}
       if(!view.dead&&ticket===view.epoch)render();
     };
@@ -340,7 +376,7 @@
       (s?'<div class="cl-statusbar"><div class="cl-status '+(!(tab==='letters'?s.letters:s.calendar)?'off':'')+'">'+(view.busy?'正在处理…':s.busy?'角色正在判断…':(tab==='letters'?s.letters:s.calendar)?'本机已开启'+(s.nextAt?' · 下次约 '+esc(format(s.nextAt,s.zone)):''):'仅存本机 · 自主功能未开启')+'</div></div>':'')+
       (s?.lastAt&&s.lastResult?'<div class="cl-status-detail" role="status">上次判断 '+esc(format(s.lastAt,s.zone))+' · '+esc(s.lastResult)+'</div>':'')+
       (view.error?'<div class="cl-error" role="status">'+esc(view.error)+'</div>':'')+
-      (view.loading?'<div class="cl-loading">正在读取二人生活…</div>':!s?(view.error?'':'<div class="cl-empty">'+(view.pairs.length?'暂时无法读取该会话。':'请先在 Roche 中创建私聊并选择面具。')+'</div>')+button('重新读取','reload','outline wide'):
+      (view.loading?'<div class="cl-loading">正在读取本机私聊… · 1.4.1</div>':!s?(view.error?'':'<div class="cl-empty">'+(view.pairs.length?'暂时无法读取该会话。':'请先在 Roche 中创建私聊并选择面具。')+'</div>')+button('重新读取','reload','outline wide'):
        (view.sheet==='settings'?settings():view.sheet==='add'?addSheet():tab==='letters'?letters():calendar()));
     }
     root.onchange=e=>{
