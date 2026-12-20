@@ -1,7 +1,7 @@
-/* Roche 二人生活 v1.4.1 – shared calendar and unsent letters. */
+/* Roche 二人生活 v1.4.2 – shared calendar and unsent letters. */
 (() => {
   'use strict';
-  const VERSION = '1.4.1';
+  const VERSION = '1.4.2';
   if (!window.RochePlugin?.register) return;
   window.RocheCoupleLife?.destroy?.();
   const views = new Set();
@@ -212,7 +212,48 @@
     }
     throw Error('私聊尚未就绪');
   }
+  function localIndex(){
+    return new Promise((resolve,reject)=>{
+      const req=indexedDB.open('Roche_db');
+      const fail=()=>reject(Error('本机私聊索引暂不可用'));
+      req.onupgradeneeded=()=>{req.transaction.abort();fail()};
+      req.onerror=req.onblocked=fail;
+      req.onsuccess=()=>{
+        const db=req.result;
+        try{
+          const names=['conversations','contacts','personas'];
+          const tx=db.transaction(names,'readonly');
+          const [chats,contacts,personas]=names.map(n=>tx.objectStore(n).getAll());
+          tx.onabort=tx.onerror=fail;
+          tx.oncomplete=()=>{
+            try{
+              const byId=rows=>new Map(rows.map(x=>[String(x.id),x]));
+              const people=byId(contacts.result),users=byId(personas.result);
+              const active=localStorage.getItem('noir_active_persona_id')||'p1';
+              const pairs=[];
+              for(const c of chats.result){
+                if(!c?.id||c.isGroup||c.type==='group'||(c.type&&!['direct','dm','private','single'].includes(c.type)))continue;
+                const char=people.get(String(c.contactId||c.id));
+                const user=users.get(String(c.localSettings?.myActivePersonaId||c.myActivePersonaId||active));
+                if(char&&!char.isGroup&&user?.id)pairs.push(asPair({id:c.id,name:char.name||c.name,contactId:char.id},user));
+              }
+              resolve(pairs);
+            }catch{fail()}
+          };
+        }catch{fail()}finally{db.close()}
+      };
+    });
+  }
   async function pairsLocal(){
+    if(typeof indexedDB!=='undefined'){
+      try{
+        const items=await limited(localIndex(),3500,'本机读取超时');
+        if(items.length)return items;
+      }catch{}
+    }
+    return hostPairs();
+  }
+  async function hostPairs(){
     const host=window.Roche;
     try{
       const rows=await limited(host.conversation.list({isGroup:false}),4500,'私聊列表读取超时');
@@ -305,8 +346,8 @@
       if(!view.dead&&ticket===view.epoch)render();
     };
     const load=async()=>{
-      view.loading=true;render();try{
-        const r=await api('list');if(view.dead)return;view.pairs=r.pairs;
+      if(view.dead)return;view.loading=true;view.error='';render();try{
+        const r=await limited(api('list'),8000,'本机读取超时，请点重新读取。');if(view.dead)return;view.pairs=r.pairs;
         const saved=localStorage.getItem('roche.couple-life.selected');
         view.selected=view.pairs.some(p=>pairKey(p)===saved)?saved:view.pairs[0]?pairKey(view.pairs[0]):'';
         view.error='';view.loading=false;await refreshState();
@@ -322,7 +363,7 @@
     }
     const button=(label,action,klass='',attrs='')=>'<button type="button" class="cl-button '+klass+'" data-action="'+action+'" '+attrs+'>'+label+'</button>';
     function calendar() {
-      const state=view.state, zone=state.zone, first=new Date(view.year,view.month,1), start=(first.getDay()+6)%7;
+      const state=view.state||{events:[]}, zone=state.zone, first=new Date(view.year,view.month,1), start=(first.getDay()+6)%7;
       const days=new Date(view.year,view.month+1,0).getDate(),cells=Math.ceil((start+days)/7)*7;
       const active=state.events.filter(e=>!['declined','cancelled'].includes(e.status));
       const today=dateKey(Date.now(),zone);
@@ -345,7 +386,7 @@
       const upcoming=active.filter(e=>e.status==='accepted'&&e.at>Date.now()&&dateKey(e.at,zone)!==view.day).sort((a,b)=>a.at-b.at).slice(0,6);
       const [year,month,day]=view.day.split('-').map(Number);
       const weekday=new Intl.DateTimeFormat('zh-CN',{weekday:'long'}).format(new Date(year,month-1,day));
-      return '<section class="cl-month-card" aria-label="月历"><div class="cl-month"><h2><small>'+view.year+' 年</small><b>'+pad(view.month+1)+'</b><span class="cl-month-unit">月</span></h2><div class="cl-month-nav"><button aria-label="上个月" data-action="prev">'+icon('left',19)+'</button><button class="cl-today" aria-label="今天" data-action="today">今天</button><button aria-label="下个月" data-action="next">'+icon('right',19)+'</button></div></div><div class="cl-grid">'+grid+'</div><div class="cl-legend"><span><i class="cl-dot"></i>已确认</span><span><i class="cl-dot pending"></i>邀请</span><span><i class="cl-dot done"></i>已完成</span></div></section><div class="cl-section"><h3 class="cl-date-title"><b>'+month+'月'+day+'日</b><span>'+weekday+'</span></h3><button class="cl-icon add" aria-label="添加日程" data-action="add">'+icon('plus')+'</button></div>'+
+      return '<section class="cl-month-card" aria-label="月历"><div class="cl-month"><h2><small>'+view.year+' 年</small><b>'+pad(view.month+1)+'</b><span class="cl-month-unit">月</span></h2><div class="cl-month-nav"><button aria-label="上个月" data-action="prev">'+icon('left',19)+'</button><button class="cl-today" aria-label="今天" data-action="today">今天</button><button aria-label="下个月" data-action="next">'+icon('right',19)+'</button></div></div><div class="cl-grid">'+grid+'</div><div class="cl-legend"><span><i class="cl-dot"></i>已确认</span><span><i class="cl-dot pending"></i>邀请</span><span><i class="cl-dot done"></i>已完成</span></div></section><div class="cl-section"><h3 class="cl-date-title"><b>'+month+'月'+day+'日</b><span>'+weekday+'</span></h3><button class="cl-icon add" aria-label="添加日程" data-action="add" '+(view.state?'':'disabled')+'>'+icon('plus')+'</button></div>'+
         (list.length?list.map(card).join(''):'<div class="cl-empty">这一天还没有安排。</div>')+
         (pending.length?'<div class="cl-section"><h3>等待答复的邀请</h3><span class="cl-count">'+pending.length+' 个</span></div>'+pending.map(card).join(''):'')+
         (upcoming.length?'<div class="cl-section"><h3>接下来的日程</h3></div>'+upcoming.map(card).join(''):'');
@@ -376,7 +417,9 @@
       (s?'<div class="cl-statusbar"><div class="cl-status '+(!(tab==='letters'?s.letters:s.calendar)?'off':'')+'">'+(view.busy?'正在处理…':s.busy?'角色正在判断…':(tab==='letters'?s.letters:s.calendar)?'本机已开启'+(s.nextAt?' · 下次约 '+esc(format(s.nextAt,s.zone)):''):'仅存本机 · 自主功能未开启')+'</div></div>':'')+
       (s?.lastAt&&s.lastResult?'<div class="cl-status-detail" role="status">上次判断 '+esc(format(s.lastAt,s.zone))+' · '+esc(s.lastResult)+'</div>':'')+
       (view.error?'<div class="cl-error" role="status">'+esc(view.error)+'</div>':'')+
-      (view.loading?'<div class="cl-loading">正在读取本机私聊… · 1.4.1</div>':!s?(view.error?'':'<div class="cl-empty">'+(view.pairs.length?'暂时无法读取该会话。':'请先在 Roche 中创建私聊并选择面具。')+'</div>')+button('重新读取','reload','outline wide'):
+      (!s?('<div class="cl-sub" role="status">'+(view.loading?'正在匹配联系人 · 1.4.2':view.error?'尚未选择联系人':'没有找到匹配的私聊和面具。')+'</div>'+
+       (view.loading?'':button('重新读取','reload','outline wide'))+
+       (tab==='calendar'?calendar():'<div class="cl-empty">匹配联系人后显示对应信件。</div>')):
        (view.sheet==='settings'?settings():view.sheet==='add'?addSheet():tab==='letters'?letters():calendar()));
     }
     root.onchange=e=>{
@@ -403,7 +446,7 @@
       if(a==='settings'||a==='add'){view.sheet=a;render();return;}
       if(a==='close'){view.sheet='';render();return;}
       if(a==='prev'||a==='next'){const d=new Date(view.year,view.month+(a==='prev'?-1:1),1);view.year=d.getFullYear();view.month=d.getMonth();view.day=dateKey(d);render();return;}
-      if(a==='today'){view.day=dateKey(Date.now(),view.state.zone);const [y,m]=view.day.split('-').map(Number);view.year=y;view.month=m-1;render();return;}
+      if(a==='today'){view.day=dateKey(Date.now(),view.state?.zone);const [y,m]=view.day.split('-').map(Number);view.year=y;view.month=m-1;render();return;}
       if(a==='event')mutate('event',{id:b.dataset.id,status:b.dataset.value});
       if(a==='generate')mutate('generate',{},false);
       if(a==='open'){
@@ -419,8 +462,9 @@
     view.timer=setInterval(()=>{if(document.visibilityState==='visible')refreshState();},60000);
     view.onVisibility=()=>{if(document.visibilityState==='visible')refreshState();};
     document.addEventListener('visibilitychange',view.onVisibility);
-    load();
-    return ()=>{view.dead=true;view.epoch++;clearInterval(view.timer);document.removeEventListener('visibilitychange',view.onVisibility);views.delete(view);root.remove();};
+    render();
+    const firstLoad=setTimeout(load,32);
+    return ()=>{clearTimeout(firstLoad);view.dead=true;view.epoch++;clearInterval(view.timer);document.removeEventListener('visibilitychange',view.onVisibility);views.delete(view);root.remove();};
   }
   function app(id,name,iconName,tab) {
     let cleanup;
