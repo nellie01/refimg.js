@@ -132,6 +132,7 @@ function mount(el){
  const host=document.createElement('div');
  el.replaceChildren(host);
  const root=host.attachShadow({mode:'open'}),R=window.Roche;
+ host.style.cssText='height:100%;width:100%;position:relative;overflow:auto;pointer-events:auto';
  const q=selector=>root.querySelector(selector);
  const style=document.createElement('style');
  style.textContent=css;
@@ -140,9 +141,9 @@ function mount(el){
  let p,i=-1,n=0,list=[],folders=[[],[],[],[]],msg='',busy=false;
  const key=pair=>'week.'+JSON.stringify([pair.conversationId,pair.personaId]);
  async function select(id){
-  const pair=await one(id);
-  const saved=await R.storage.get(key(pair));
-  const data=saved||await Promise.all(names.map(async(_,index)=>await R.storage.get(JSON.stringify([pair.conversationId,pair.personaId,index]))||[]));
+  const pair=await limited(one(id),6000,'读取私聊超时，请重新选择角色');
+  const saved=await limited(R.storage.get(key(pair)),5000,'读取档案超时');
+  const data=saved||await limited(Promise.all(names.map(async(_,index)=>await R.storage.get(JSON.stringify([pair.conversationId,pair.personaId,index]))||[])),5000,'读取旧档案超时');
   localStorage.setItem(savedKey,id);
   p=pair;folders=data;i=-1;n=0;list=[];
  }
@@ -254,13 +255,13 @@ strokeWire(.52,'#fcfcf5bc',-.65);
    ${status}<div class="actions">${button('pic',x.image?'重新生图':'生成照片',true)}<label>选照片<input type="file" accept="image/*" hidden></label>${button('delete','移除')}</div></article></div>`;
   drawMargin(i);drawClip();
  }
- root.onchange=e=>{
+ view.addEventListener('change',e=>{
   const target=e.target;
   if(target.tagName==='SELECT'&&target.value)run(()=>select(target.value));
   if(target.files?.[0])run(()=>picture(n,target.files[0]));
- };
- root.onclick=e=>{
-  const action=e.target.closest('[data-action]')?.dataset.action;
+ });
+ view.addEventListener('click',e=>{
+  const action=e.target?.closest('[data-action]')?.dataset.action;
   if(!action||busy)return;
   if(action==='flip'){
    const pic=q('#pic');
@@ -271,7 +272,7 @@ strokeWire(.52,'#fcfcf5bc',-.65);
   if(action==='pic'&&!confirm('调用生图模型，可能计费。继续吗？'))return;
   if(action==='delete'&&!confirm('移除这份档案？'))return;
   run(async()=>{
-   if(action==='choose'||!p){list=await choices();if(!list.length)msg='暂无私聊'}
+   if(action==='choose'||!p){list=await limited(choices(),5000,'读取联系人超时');if(!list.length)msg='暂无私聊'}
    else if(action.startsWith('open')){
     const index=Number(action.slice(4));
     if(!folders[index].length){msg=names[index]+'暂无记录';return}
@@ -289,9 +290,9 @@ strokeWire(.52,'#fcfcf5bc',-.65);
    }
    host.scrollTop=0;
   });
- };
+ });
  const id=localStorage.getItem(savedKey)||localStorage.getItem('roche.couple-life.selected');
  if(id)run(()=>select(id));else draw();
 }
-window.RochePlugin.register({id:'roche-his-archives',name:'他的生活档案',version:'1.0.1',apps:[{id:'his-archives',name:'他的生活档案',icon:'folder_open',mount,unmount(){}}]});
+window.RochePlugin.register({id:'roche-his-archives',name:'他的生活档案',version:'1.0.2',apps:[{id:'his-archives',name:'他的生活档案',icon:'folder_open',mount,unmount(){}}]});
 })();
